@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, lazy, Suspense } from "react";
 import { Routes, Route, Navigate } from "react-router-dom";
 import { supabase } from "./lib/supabase";
 import { fetchUserRoleWithCache, dataCache } from "./lib/data-cache";
@@ -9,8 +9,18 @@ import Billing from "./pages/Billing";
 import WorkHours from "./pages/WorkHours";
 import ForcePasswordChange from "./components/ForcePasswordChange";
 import ConnectionIndicator from "./components/ConnectionIndicator";
+import GlobalToast from "./components/GlobalToast";
+
+// Map view is loaded on demand (Leaflet is large - keeps the normal app fast on phones)
+const MapView = lazy(() => import("./pages/MapView"));
+const DailyOverview = lazy(() => import("./pages/DailyOverview"));
 
 type UserRole = "admin" | "mitarbeiter" | "gast" | null;
+
+// Last role that was successfully loaded for a user (used if the DB is slow/unreachable).
+// Never falls back to a HIGHER role than the user actually had.
+const roleCacheKey = (userId: string) => `winterdienst_last_role_${userId}`;
+const isValidRole = (r: unknown): r is Exclude<UserRole, null> => r === "admin" || r === "mitarbeiter" || r === "gast";
 
 // Main App component that manages authentication and renders either the Login page or Cities page.
 function App() {
@@ -20,28 +30,32 @@ function App() {
   const [passwordChanged, setPasswordChanged] = useState<boolean | null>(null);
   const [isLoading, setIsLoading] = useState(true);
 
-  // Load user role from DB - with cache and timeout
-  const fetchUserRole = async (userId: string): Promise<void> => {
+  // Load user role from DB - with cache and timeout.
+  // On failure: use the last known role of THIS user, otherwise "gast" (least privilege),
+  // and keep retrying in the background.
+  const fetchUserRole = async (userId: string, attempt = 0): Promise<void> => {
     try {
-      // fetchUserRoleWithCache already has timeout/retry, but add overall timeout as safety
-      const timeoutPromise = new Promise<null>((resolve) => 
+      const timeoutPromise = new Promise<null>((resolve) =>
         setTimeout(() => resolve(null), 5000)
       );
-      
+
       const dataPromise = fetchUserRoleWithCache(userId);
       const userData = await Promise.race([dataPromise, timeoutPromise]);
 
-      if (userData) {
-        setRole(userData.role as UserRole);
+      if (userData && isValidRole(userData.role)) {
+        setRole(userData.role);
         setUserName(userData.name || "");
-      } else {
-        // Fallback for new users or timeout
-        console.warn('Using fallback role due to timeout or missing data');
-        setRole("mitarbeiter");
+        localStorage.setItem(roleCacheKey(userId), userData.role);
+        return;
       }
+      throw new Error("role not loaded");
     } catch (error) {
-      console.error('Error in fetchUserRole:', error);
-      setRole("mitarbeiter"); // Safe fallback
+      console.warn("Role could not be loaded, using fallback:", error);
+      const cached = localStorage.getItem(roleCacheKey(userId));
+      setRole(isValidRole(cached) ? cached : "gast");
+      if (attempt < 5) {
+        setTimeout(() => fetchUserRole(userId, attempt + 1), 3000 * (attempt + 1));
+      }
     }
   };
 
@@ -92,7 +106,7 @@ function App() {
       async (event, session) => {
         // Ignore auth changes when a user is being created
         // (detectable by localStorage flag)
-        const isCreatingUser = localStorage.getItem('winterdienst_new_user_data');
+        const isCreatingUser = sessionStorage.getItem('winterdienst_new_user_data');
         if (isCreatingUser && event === 'SIGNED_IN') {
           console.log('Ignoring auth change during user creation');
           return;
@@ -141,7 +155,7 @@ function App() {
       await supabase.auth.signOut();
       
       // Clean up localStorage
-      localStorage.removeItem('winterdienst_new_user_data');
+      sessionStorage.removeItem('winterdienst_new_user_data');
     } catch (error) {
       console.error('Logout error:', error);
       // Reset state anyway
@@ -203,10 +217,27 @@ function App() {
   return (
     <>
       <ConnectionIndicator />
+      <GlobalToast />
       <Routes>
         <Route path="/" element={<Cities role={role} user={user} onLogout={handleLogout} />} />
         <Route path="/city/:citySlug" element={<Streets role={role} user={user} onLogout={handleLogout} />} />
         <Route path="/billing" element={<Billing role={role} userId={user.id} />} />
+        <Route
+          path="/karte"
+          element={
+            <Suspense fallback={<div style={{ height: "100dvh", display: "flex", alignItems: "center", justifyContent: "center", background: "#1a1a1a", color: "#fff" }}>Karte wird geladen…</div>}>
+              <MapView role={role} user={user} />
+            </Suspense>
+          }
+        />
+        <Route
+          path="/tagesuebersicht"
+          element={
+            <Suspense fallback={<div style={{ minHeight: "100dvh", background: "#1a1a1a", color: "#fff", padding: "2rem" }}>Lade…</div>}>
+              <DailyOverview role={role} />
+            </Suspense>
+          }
+        />
         <Route path="/meine-stunden" element={<WorkHours userId={user.id} userName={userName || user.email} role={role} />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>

@@ -17,7 +17,7 @@ type UsersManagerProps = {
   onRefresh: () => void;
 };
 
-// Key for localStorage to store password data
+// Key for sessionStorage (cleared when the tab closes) to store password data
 const PASSWORD_DATA_KEY = 'winterdienst_new_user_data';
 
 // UserManager component to manage employees (add, edit, delete)
@@ -44,17 +44,17 @@ export default function UsersManager({ onClose, onRefresh }: UsersManagerProps) 
     message: "" 
   });
 
-  // On mount, check if password data exists in localStorage (after auth state change)
+  // On mount, check if password data exists in sessionStorage (after auth state change)
   useEffect(() => {
-    const savedData = localStorage.getItem(PASSWORD_DATA_KEY);
+    const savedData = sessionStorage.getItem(PASSWORD_DATA_KEY);
     if (savedData) {
       try {
         const data = JSON.parse(savedData);
         setPasswordData(data);
         setShowPasswordModal(true);
-        localStorage.removeItem(PASSWORD_DATA_KEY);
+        sessionStorage.removeItem(PASSWORD_DATA_KEY);
       } catch (e) {
-        localStorage.removeItem(PASSWORD_DATA_KEY);
+        sessionStorage.removeItem(PASSWORD_DATA_KEY);
       }
     }
   }, []);
@@ -192,14 +192,14 @@ export default function UsersManager({ onClose, onRefresh }: UsersManagerProps) 
     const savedName = newUserName.trim();
     const savedEmail = newUserEmail.trim();
     
-    // IMPORTANT: Store password data in localStorage BEFORE signUp is called
+    // IMPORTANT: Store password data in sessionStorage BEFORE signUp is called
     // This way it survives auth state changes that re-render the component
     const userDataForModal = {
       name: savedName,
       email: savedEmail,
       password: tempPassword,
     };
-    localStorage.setItem(PASSWORD_DATA_KEY, JSON.stringify(userDataForModal));
+    sessionStorage.setItem(PASSWORD_DATA_KEY, JSON.stringify(userDataForModal));
 
     // Save admin session for later restoration
     const { data: { session: adminSession } } = await supabase.auth.getSession();
@@ -219,14 +219,14 @@ export default function UsersManager({ onClose, onRefresh }: UsersManagerProps) 
     });
 
     if (authError) {
-      localStorage.removeItem(PASSWORD_DATA_KEY);
+      sessionStorage.removeItem(PASSWORD_DATA_KEY);
       setLoading(false);
       setAlertModal({ show: true, title: "Fehler", message: "Fehler beim Erstellen des Login-Accounts:\n" + authError.message, type: "error" });
       return;
     }
 
     if (!authData.user) {
-      localStorage.removeItem(PASSWORD_DATA_KEY);
+      sessionStorage.removeItem(PASSWORD_DATA_KEY);
       setLoading(false);
       setAlertModal({ show: true, title: "Fehler", message: "Fehler: Kein User wurde erstellt", type: "error" });
       return;
@@ -247,7 +247,7 @@ export default function UsersManager({ onClose, onRefresh }: UsersManagerProps) 
       });
 
     if (dbError) {
-      localStorage.removeItem(PASSWORD_DATA_KEY);
+      sessionStorage.removeItem(PASSWORD_DATA_KEY);
       setLoading(false);
       setAlertModal({ show: true, title: "Fehler", message: "Login-Account wurde erstellt, aber Fehler beim Speichern der User-Daten:\n" + dbError.message, type: "error" });
       return;
@@ -270,19 +270,19 @@ export default function UsersManager({ onClose, onRefresh }: UsersManagerProps) 
     
     setLoading(false);
 
-    // Show password modal (get data from localStorage in case component was re-rendered)
-    const storedData = localStorage.getItem(PASSWORD_DATA_KEY);
+    // Show password modal (get data from sessionStorage in case component was re-rendered)
+    const storedData = sessionStorage.getItem(PASSWORD_DATA_KEY);
     if (storedData) {
       try {
         const data = JSON.parse(storedData);
         setPasswordData(data);
         setShowPasswordModal(true);
-        localStorage.removeItem(PASSWORD_DATA_KEY);
+        sessionStorage.removeItem(PASSWORD_DATA_KEY);
       } catch (e) {
         // Fallback: display directly
         setPasswordData(userDataForModal);
         setShowPasswordModal(true);
-        localStorage.removeItem(PASSWORD_DATA_KEY);
+        sessionStorage.removeItem(PASSWORD_DATA_KEY);
       }
     } else {
       // Data was already processed by useEffect
@@ -295,7 +295,7 @@ export default function UsersManager({ onClose, onRefresh }: UsersManagerProps) 
     onRefresh();
 
   } catch (err) {
-    localStorage.removeItem(PASSWORD_DATA_KEY);
+    sessionStorage.removeItem(PASSWORD_DATA_KEY);
     setLoading(false);
     setAlertModal({ show: true, title: "Fehler", message: "Ein unerwarteter Fehler ist aufgetreten:\n" + err, type: "error" });
   }

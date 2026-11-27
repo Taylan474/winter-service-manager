@@ -7,7 +7,10 @@ import AlertModal from "../components/AlertModal";
 import TouchTimePicker from "../components/TouchTimePicker";
 import TouchCalendar from "../components/TouchCalendar";
 import DateInput from "../components/DateInput";
+import ActivityPicker, { ActivityBadges } from "../components/ActivityPicker";
+import { formatActivities, loadLastActivities, saveLastActivities, type Activity } from "../lib/activities";
 import "../styles/workhours.css";
+import { toLocalDateString } from "../lib/date-utils";
 
 interface WorkLog {
   id: string;
@@ -17,6 +20,7 @@ interface WorkLog {
   start_time: string;
   end_time: string;
   notes: string;
+  activities?: Activity[] | null;
   street?: { 
     name: string;
     isBG?: boolean;
@@ -79,6 +83,7 @@ export default function WorkHours({ userId, userName, role }: WorkHoursProps) {
   const [endTime, setEndTime] = useState("");
   const [selectedStreetId, setSelectedStreetId] = useState("");
   const [notes, setNotes] = useState("");
+  const [activities, setActivities] = useState<Activity[]>(() => loadLastActivities());
   const [viewMode, setViewMode] = useState<ViewMode>("week");
   const [deleteConfirm, setDeleteConfirm] = useState<{ id: string; show: boolean }>({ 
     id: "", 
@@ -292,7 +297,7 @@ export default function WorkHours({ userId, userName, role }: WorkHoursProps) {
   // Fetch work logs for view
   const fetchWorkLogs = useCallback(async () => {
     setIsLoading(true);
-    const dateString = selectedDate.toISOString().split("T")[0];
+    const dateString = toLocalDateString(selectedDate);
     
     // Determine which user's logs to fetch
     const targetUserId = (role === "admin" && selectedEmployeeId) ? selectedEmployeeId : userId;
@@ -308,13 +313,13 @@ export default function WorkHours({ userId, userName, role }: WorkHoursProps) {
       } else if (viewMode === "week") {
         const { monday, sunday } = getWeekBounds(selectedDate);
         query = query
-          .gte("date", monday.toISOString().split("T")[0])
-          .lte("date", sunday.toISOString().split("T")[0]);
+          .gte("date", toLocalDateString(monday))
+          .lte("date", toLocalDateString(sunday));
       } else {
         const { first, last } = getMonthBounds(selectedDate);
         query = query
-          .gte("date", first.toISOString().split("T")[0])
-          .lte("date", last.toISOString().split("T")[0]);
+          .gte("date", toLocalDateString(first))
+          .lte("date", toLocalDateString(last));
       }
 
       const { data, error } = await query;
@@ -385,6 +390,7 @@ export default function WorkHours({ userId, userName, role }: WorkHoursProps) {
     setSelectedStreetId("");
     // Keep city and area selections for convenience
     setNotes("");
+    setActivities(loadLastActivities());
     setEditingLog(null);
     setShowEditModal(false);
   };
@@ -410,7 +416,7 @@ export default function WorkHours({ userId, userName, role }: WorkHoursProps) {
       return;
     }
 
-    const dateString = selectedDate.toISOString().split("T")[0];
+    const dateString = toLocalDateString(selectedDate);
 
     const { error } = await supabase.from("work_logs").insert({
       user_id: userId,
@@ -419,12 +425,15 @@ export default function WorkHours({ userId, userName, role }: WorkHoursProps) {
       start_time: startTime,
       end_time: endTime,
       notes: notes.trim() || null,
+      activities,
     });
 
     if (error) {
       setAlertModal({ show: true, title: "Fehler", message: "Fehler beim Speichern: " + error.message, type: "error" });
       return;
     }
+
+    saveLastActivities(activities);
 
     // Show success message - user stays on the add tab to continue adding entries
     setAlertModal({ show: true, title: "Gespeichert!", message: "Eintrag wurde hinzugefügt.", type: "success" });
@@ -471,6 +480,7 @@ export default function WorkHours({ userId, userName, role }: WorkHoursProps) {
         start_time: startTime,
         end_time: endTime,
         notes: notes.trim() || null,
+        activities,
       })
       .eq("id", editingLog.id);
 
@@ -488,6 +498,7 @@ export default function WorkHours({ userId, userName, role }: WorkHoursProps) {
     setStartTime(log.start_time);
     setEndTime(log.end_time);
     setNotes(log.notes || "");
+    setActivities(log.activities ?? []);
     
     if (log.street?.city?.name) {
       const city = cities.find(c => c.name?.trim() === log.street?.city?.name?.trim());
@@ -1042,6 +1053,7 @@ export default function WorkHours({ userId, userName, role }: WorkHoursProps) {
                     <th>Von</th>
                     <th>Bis</th>
                     <th>Dauer</th>
+                    <th>Tätigkeit</th>
                     <th>Notizen</th>
                   </tr>
                 </thead>
@@ -1060,6 +1072,7 @@ export default function WorkHours({ userId, userName, role }: WorkHoursProps) {
                       '<td>' + log.start_time + '</td>' +
                       '<td>' + log.end_time + '</td>' +
                       '<td><span class="duration-cell">' + hours + 'h ' + minutes + 'min</span></td>' +
+                      '<td>' + (formatActivities(log.activities) || "-") + '</td>' +
                       '<td>' + (log.notes || "-") + '</td>' +
                       '</tr>';
                   }).join("")}
@@ -1300,6 +1313,21 @@ export default function WorkHours({ userId, userName, role }: WorkHoursProps) {
                     </div>
                   </div>
 
+                  {/* Activities (Schnee / Salz / Splitt) */}
+                  <div className="form-card full-width">
+                    <div className="form-card-header">
+                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                        <line x1="12" y1="2" x2="12" y2="22" />
+                        <line x1="4.5" y1="6.5" x2="19.5" y2="17.5" />
+                        <line x1="19.5" y1="6.5" x2="4.5" y2="17.5" />
+                      </svg>
+                      Was wurde gemacht?
+                    </div>
+                    <div className="form-card-body">
+                      <ActivityPicker value={activities} onChange={setActivities} />
+                    </div>
+                  </div>
+
                   {/* Notes */}
                   <div className="form-card full-width">
                     <div className="form-card-header">
@@ -1315,7 +1343,7 @@ export default function WorkHours({ userId, userName, role }: WorkHoursProps) {
                       <textarea
                         value={notes}
                         onChange={(e) => setNotes(e.target.value)}
-                        placeholder="z.B. Salz gestreut, Schnee geräumt, besondere Vorkommnisse..."
+                        placeholder="z.B. besondere Vorkommnisse..."
                         rows={3}
                       />
                     </div>
@@ -1636,6 +1664,7 @@ export default function WorkHours({ userId, userName, role }: WorkHoursProps) {
                                   {FEATURE_FLAGS.enableBGFilter && log.street?.isBG && (
                                     <span className="bg-badge-inline">BG</span>
                                   )}
+                                  <ActivityBadges activities={log.activities} />
                                 </span>
                               </div>
                               <div className="entry-duration">
@@ -1766,12 +1795,17 @@ export default function WorkHours({ userId, userName, role }: WorkHoursProps) {
               </div>
               
               <div className="form-group">
+                <label>Was wurde gemacht?</label>
+                <ActivityPicker value={activities} onChange={setActivities} compact />
+              </div>
+
+              <div className="form-group">
                 <label>Notizen</label>
                 <input
                   type="text"
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}
-                  placeholder="z.B. Salz gestreut..."
+                  placeholder="z.B. besondere Vorkommnisse..."
                 />
               </div>
             </div>

@@ -87,7 +87,7 @@ describe('TouchTimePicker Component', () => {
   })
 
   describe('Hours Grid', () => {
-    it('only shows hours 02-18 (work hours)', () => {
+    it('only shows hours 01-21 (work hours)', () => {
       render(<TouchTimePicker {...defaultProps} />)
       
       const button = screen.getByRole('button')
@@ -95,19 +95,18 @@ describe('TouchTimePicker Component', () => {
       
       const hourGrid = document.querySelector('.hour-grid')
       expect(hourGrid).toBeInTheDocument()
-      
-      // Should have 17 hour buttons (02 to 18 inclusive)
+
+      // Should have 21 hour buttons (01 to 21 inclusive)
       const hourButtons = hourGrid?.querySelectorAll('.time-btn')
-      expect(hourButtons?.length).toBe(17)
+      expect(hourButtons?.length).toBe(21)
       
       // Check first and last hours
-      expect(screen.getByRole('button', { name: '02' })).toBeInTheDocument()
-      expect(screen.getByRole('button', { name: '18' })).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: '01' })).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: '21' })).toBeInTheDocument()
       
       // Should NOT have hours outside work range
       expect(screen.queryByRole('button', { name: '00' })).not.toBeInTheDocument()
-      expect(screen.queryByRole('button', { name: '01' })).not.toBeInTheDocument()
-      expect(screen.queryByRole('button', { name: '19' })).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: '22' })).not.toBeInTheDocument()
     })
 
     it('highlights currently selected hour', () => {
@@ -133,7 +132,7 @@ describe('TouchTimePicker Component', () => {
       fireEvent.click(hour08Button)
       
       // Should now show minute step
-      expect(screen.getByText('Minute wählen:')).toBeInTheDocument()
+      expect(screen.getByText(/Minute wählen/)).toBeInTheDocument()
       expect(screen.queryByText('Stunde wählen:')).not.toBeInTheDocument()
     })
 
@@ -218,7 +217,7 @@ describe('TouchTimePicker Component', () => {
       const hour08Button = screen.getByRole('button', { name: '08' })
       fireEvent.click(hour08Button)
       
-      expect(screen.getByText('Minute wählen:')).toBeInTheDocument()
+      expect(screen.getByText(/Minute wählen/)).toBeInTheDocument()
       
       // Click back button
       const backButton = screen.getByRole('button', { name: /Zurück zur Stunde/i })
@@ -261,7 +260,7 @@ describe('TouchTimePicker Component', () => {
       }
       
       // Should be on minute step
-      expect(screen.getByText('Minute wählen:')).toBeInTheDocument()
+      expect(screen.getByText(/Minute wählen/)).toBeInTheDocument()
     })
   })
 
@@ -589,7 +588,7 @@ describe('TouchTimePicker Component', () => {
       fireEvent.click(triggerButton)
       const hour08Button = screen.getByRole('button', { name: '08' })
       fireEvent.click(hour08Button)
-      expect(screen.getByText('Minute wählen:')).toBeInTheDocument()
+      expect(screen.getByText(/Minute wählen/)).toBeInTheDocument()
       
       // Close via overlay
       const overlay = document.querySelector('.time-picker-overlay')

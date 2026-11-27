@@ -5,6 +5,8 @@ import { FEATURE_FLAGS } from "../lib/company-config";
 import AlertModal from "./AlertModal";
 import TeamCompletionModal from "./TeamCompletionModal";
 import "../styles/streetrow.css";
+import { toLocalDateString } from "../lib/date-utils";
+import { safeWrite } from "../lib/safe-write";
 
 type StreetStatus = "offen" | "auf_dem_weg" | "erledigt";
 type UserRole = "admin" | "mitarbeiter" | "gast" | null;
@@ -61,7 +63,7 @@ export default function StreetRow({
   const [alertModal, setAlertModal] = useState<{ show: boolean; message: string }>({ show: false, message: "" });
   const [showTeamCompletionModal, setShowTeamCompletionModal] = useState(false);
 
-  const dateString = selectedDate.toISOString().split("T")[0];
+  const dateString = toLocalDateString(selectedDate);
 
   // Derive user names from IDs using useMemo - no flickering!
   const assignedUserNames = useMemo(() => {
@@ -285,18 +287,18 @@ export default function StreetRow({
       setAssignedUsers([]);
       
       // Auto-delete work log for this street/date/user when returning to offen
-      await supabase
+      await safeWrite(`Status von ${street.name}`, () => supabase
         .from("work_logs")
         .delete()
         .eq("street_id", street.id)
         .eq("date", dateString)
-        .eq("user_id", currentUserId);
+        .eq("user_id", currentUserId));
     }
 
     // Update main status table
-    await supabase
+    await safeWrite(`Status von ${street.name}`, () => supabase
       .from("daily_street_status")
-      .upsert(updateData, { onConflict: "street_id,date" });
+      .upsert(updateData, { onConflict: "street_id,date" }));
 
     // Also update/create the current round entry
     const entryData: any = {
@@ -312,9 +314,9 @@ export default function StreetRow({
     if (newStartedAt) entryData.started_at = newStartedAt;
     if (newFinishedAt) entryData.finished_at = newFinishedAt;
 
-    await supabase
+    await safeWrite(`Status von ${street.name}`, () => supabase
       .from("street_status_entries")
-      .upsert(entryData, { onConflict: "street_id,date,round_number" });
+      .upsert(entryData, { onConflict: "street_id,date,round_number" }));
   };
 
   // Start new round (when it snows again)
@@ -328,7 +330,7 @@ export default function StreetRow({
     const newRoundNumber = currentRound + 1;
 
     // Insert new entry for this round
-    await supabase
+    await safeWrite(`Status von ${street.name}`, () => supabase
       .from("street_status_entries")
       .insert({
         street_id: street.id,
@@ -336,10 +338,10 @@ export default function StreetRow({
         round_number: newRoundNumber,
         status: "offen",
         changed_by: currentUserId,
-      });
+      }));
 
     // Update daily status
-    await supabase
+    await safeWrite(`Status von ${street.name}`, () => supabase
       .from("daily_street_status")
       .update({
         status: "offen",
@@ -352,7 +354,7 @@ export default function StreetRow({
         updated_at: now,
       })
       .eq("street_id", street.id)
-      .eq("date", dateString);
+      .eq("date", dateString));
 
     // Update local state
     setCurrentRound(newRoundNumber);
@@ -649,16 +651,16 @@ export default function StreetRow({
             setFinishedAt(endTimestamp);
             
             // Update database
-            await supabase
+            await safeWrite(`Status von ${street.name}`, () => supabase
               .from("daily_street_status")
               .update({
                 started_at: startTimestamp,
                 finished_at: endTimestamp,
               })
               .eq("street_id", street.id)
-              .eq("date", dateString);
+              .eq("date", dateString));
             
-            await supabase
+            await safeWrite(`Status von ${street.name}`, () => supabase
               .from("street_status_entries")
               .update({
                 started_at: startTimestamp,
@@ -666,7 +668,7 @@ export default function StreetRow({
               })
               .eq("street_id", street.id)
               .eq("date", dateString)
-              .eq("round_number", currentRound);
+              .eq("round_number", currentRound));
           }}
         />
       )}

@@ -468,3 +468,26 @@
     height: 28px;
   }
 }
+/* Map entry button (home) */
+.map-open-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.6rem;
+  width: 100%;
+  min-height: 56px;
+  margin-bottom: 1.5rem;
+  border-radius: 14px;
+  border: 1px solid rgba(37, 99, 235, 0.5);
+  background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%);
+  color: #fff;
+  font-size: 1.05rem;
+  font-weight: 700;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+
+.map-open-btn:active {
+  transform: scale(0.98);
+}

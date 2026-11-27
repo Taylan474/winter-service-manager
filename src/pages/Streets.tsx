@@ -20,6 +20,8 @@ type StreetsProps = {
 };
 
 import type { Street } from "../types/street";
+import { toLocalDateString } from "../lib/date-utils";
+import { safeWrite } from "../lib/safe-write";
 
 type FilterType = "all" | "private" | "bg" | "offen" | "erledigt" | "meine_erledigt";
 
@@ -159,7 +161,7 @@ export default function Streets({ role, user }: StreetsProps) {
   const fetchStreetStatuses = useCallback(async () => {
     if (!city?.id) return;
     
-    const dateString = selectedDate.toISOString().split("T")[0];
+    const dateString = toLocalDateString(selectedDate);
     
     const { data, error } = await supabase
       .from("daily_street_status")
@@ -234,12 +236,12 @@ export default function Streets({ role, user }: StreetsProps) {
     
     if (action === "offen") {
       // Reset to offen - no modal needed, just update directly
-      const dateString = selectedDate.toISOString().split("T")[0];
+      const dateString = toLocalDateString(selectedDate);
       const now = new Date().toISOString();
       
       for (const streetId of selectedStreetIds) {
         // Update status
-        await supabase
+        await safeWrite("Status", () => supabase
           .from("daily_street_status")
           .upsert({
             street_id: streetId,
@@ -250,14 +252,14 @@ export default function Streets({ role, user }: StreetsProps) {
             assigned_users: [],
             changed_by: currentUserId,
             updated_at: now,
-          }, { onConflict: "street_id,date" });
+          }, { onConflict: "street_id,date" }));
         
         // Delete work logs for this street/date
-        await supabase
+        await safeWrite("Status", () => supabase
           .from("work_logs")
           .delete()
           .eq("street_id", streetId)
-          .eq("date", dateString);
+          .eq("date", dateString));
       }
       
       clearSelection();
@@ -271,14 +273,14 @@ export default function Streets({ role, user }: StreetsProps) {
 
   // Handle batch completion from modal
   const handleBatchCompletion = useCallback(async (streetTimes: Map<string, { startTime: string; endTime: string }>) => {
-    const dateString = selectedDate.toISOString().split("T")[0];
+    const dateString = toLocalDateString(selectedDate);
     
     // Update each street's status
     for (const [streetId, times] of streetTimes) {
       const startTimestamp = new Date(`${dateString}T${times.startTime}:00`).toISOString();
       const endTimestamp = new Date(`${dateString}T${times.endTime}:00`).toISOString();
       
-      await supabase
+      await safeWrite("Status", () => supabase
         .from("daily_street_status")
         .upsert({
           street_id: streetId,
@@ -288,7 +290,7 @@ export default function Streets({ role, user }: StreetsProps) {
           finished_at: endTimestamp,
           changed_by: currentUserId,
           updated_at: new Date().toISOString(),
-        }, { onConflict: "street_id,date" });
+        }, { onConflict: "street_id,date" }));
     }
     
     setShowBatchModal(false);
@@ -376,7 +378,7 @@ export default function Streets({ role, user }: StreetsProps) {
     if (!city?.id) return;
     
     const channel = supabase
-      .channel(`status-changes-${city.id}-${selectedDate.toISOString().split("T")[0]}`)
+      .channel(`status-changes-${city.id}-${toLocalDateString(selectedDate)}`)
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "daily_street_status" },
@@ -487,6 +489,16 @@ export default function Streets({ role, user }: StreetsProps) {
             Zurück
           </button>
           <h2>{city.name}</h2>
+          {city.map_lat != null && (
+            <button onClick={() => navigate(`/karte?stadt=${city.id}`)} className="back-btn map-link-btn">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6" />
+                <line x1="8" y1="2" x2="8" y2="18" />
+                <line x1="16" y1="6" x2="16" y2="22" />
+              </svg>
+              Karte
+            </button>
+          )}
         </div>
 
         <DatePicker 
@@ -746,7 +758,7 @@ export default function Streets({ role, user }: StreetsProps) {
         {showBatchModal && batchAction === "erledigt" && currentUserId && selectedStreetsData.length > 0 && (
           <TeamCompletionModal
             streets={selectedStreetsData}
-            date={selectedDate.toISOString().split("T")[0]}
+            date={toLocalDateString(selectedDate)}
             currentUserId={currentUserId}
             preSelectedUsers={preSelectedUsers}
             onClose={() => {
@@ -761,7 +773,7 @@ export default function Streets({ role, user }: StreetsProps) {
         {showBatchModal && batchAction === "auf_dem_weg" && currentUserId && selectedStreetsData.length > 0 && (
           <BatchStartModal
             streets={selectedStreetsData}
-            date={selectedDate.toISOString().split("T")[0]}
+            date={toLocalDateString(selectedDate)}
             currentUserId={currentUserId}
             onClose={() => {
               setShowBatchModal(false);

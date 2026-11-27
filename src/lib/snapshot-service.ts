@@ -4,6 +4,7 @@
 import { supabase } from './supabase';
 import { generateInvoicePDF, generateReportPDF, downloadPDF } from './pdf-generator';
 import type { Invoice, InvoiceItem, Customer, InvoiceTemplate, Report, Snapshot } from '../types/billing';
+import { toLocalDateString } from "./date-utils";
 
 export type SnapshotType = 'invoice' | 'report' | 'street_status' | 'work_log';
 
@@ -30,7 +31,7 @@ export async function createSnapshot(
     .insert({
       snapshot_type: type,
       reference_id: referenceId,
-      snapshot_date: new Date().toISOString().split('T')[0],
+      snapshot_date: toLocalDateString(new Date()),
       data: data,
       notes: notes || `${type} snapshot`,
     })

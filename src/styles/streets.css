@@ -431,3 +431,9 @@ justify-content: center;
     justify-content: center;
   }
 }
+/* Map shortcut in the city header */
+.map-link-btn {
+  margin-left: auto;
+  border-color: rgba(37, 99, 235, 0.6);
+  color: #93c5fd;
+}

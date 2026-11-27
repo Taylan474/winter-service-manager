@@ -6,6 +6,7 @@ import ConfirmModal from './ConfirmModal';
 import AlertModal from './AlertModal';
 import DateInput from './DateInput';
 import type { Report, ReportData, InvoiceTemplate, Customer } from '../types/billing';
+import { toLocalDateString } from "../lib/date-utils";
 
 type ReportManagerProps = {
   role: 'admin' | 'mitarbeiter' | 'gast' | null;
@@ -104,8 +105,8 @@ export default function ReportManager({ role, userId }: ReportManagerProps) {
     }
     
     return {
-      period_start: start.toISOString().split('T')[0],
-      period_end: end.toISOString().split('T')[0],
+      period_start: toLocalDateString(start),
+      period_end: toLocalDateString(end),
     };
   };
 
@@ -141,7 +142,7 @@ export default function ReportManager({ role, userId }: ReportManagerProps) {
     const { period_start, period_end } = formData;
     
     // Fetch work logs for the period
-    let workLogsQuery = supabase
+    const workLogsQuery = supabase
       .from('work_logs')
       .select(`
         *,
@@ -154,7 +155,7 @@ export default function ReportManager({ role, userId }: ReportManagerProps) {
     const { data: workLogs } = await workLogsQuery;
     
     // Fetch streets status
-    let streetsQuery = supabase
+    const streetsQuery = supabase
       .from('streets')
       .select(`
         *,

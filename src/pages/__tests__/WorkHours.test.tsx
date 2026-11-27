@@ -358,9 +358,8 @@ describe('WorkHours Page', () => {
       const saveButton = screen.getByRole('button', { name: /eintrag speichern/i })
       await user.click(saveButton)
       
-      await waitFor(() => {
-        expect(alertMock).toHaveBeenCalled()
-      })
+      // Validation is shown in the in-app AlertModal (not window.alert)
+      expect(await screen.findByText('Bitte wähle eine Stadt aus!')).toBeInTheDocument()
       
       alertMock.mockRestore()
     })
@@ -385,9 +384,8 @@ describe('WorkHours Page', () => {
       const saveButton = screen.getByRole('button', { name: /eintrag speichern/i })
       await user.click(saveButton)
       
-      await waitFor(() => {
-        expect(alertMock).toHaveBeenCalledWith('Bitte wähle eine Stadt aus!')
-      })
+      // Validation is shown in the in-app AlertModal (not window.alert)
+      expect(await screen.findByText('Bitte wähle eine Stadt aus!')).toBeInTheDocument()
       
       alertMock.mockRestore()
     })
@@ -582,13 +580,8 @@ describe('WorkHours Page', () => {
       await clickListTab(user)
       
       await waitFor(() => {
-        // Should show table with entries
-        expect(screen.getByRole('table')).toBeInTheDocument()
-        
-        // Check table headers exist
-        const table = screen.getByRole('table')
-        expect(within(table).getByText('Datum')).toBeInTheDocument()
-        expect(within(table).getByText('Dauer')).toBeInTheDocument()
+        // Entries are rendered as rows (cards), not as a <table>
+        expect(document.querySelectorAll('.entry-row').length).toBeGreaterThan(0)
         
         // Should show actual entries (Hauptstraße appears in multiple rows)
         const hauptstrasseElements = screen.getAllByText('Hauptstraße')
@@ -634,8 +627,7 @@ describe('WorkHours Page', () => {
       await clickListTab(user)
       
       await waitFor(() => {
-        // Check for the table
-        expect(screen.getByRole('table')).toBeInTheDocument()
+        expect(document.querySelectorAll('.entry-row').length).toBeGreaterThan(0)
         // Notes should be visible
         expect(screen.getByText('Schnee geräumt')).toBeInTheDocument()
         expect(screen.getByText('Salz gestreut')).toBeInTheDocument()
@@ -807,7 +799,8 @@ describe('WorkHours Page', () => {
       await user.click(saveButton)
       
       // Should show validation alert (city not selected)
-      expect(alertMock).toHaveBeenCalled()
+      // Validation is shown in the in-app AlertModal (not window.alert)
+      expect(await screen.findByText(/Bitte wähle eine (Stadt|Straße) aus!/)).toBeInTheDocument()
       
       alertMock.mockRestore()
     })
@@ -826,7 +819,7 @@ describe('WorkHours Page', () => {
       })
     })
 
-    it('list tab shows table', async () => {
+    it('list tab shows entries', async () => {
       const user = userEvent.setup()
       renderWithRouter(<WorkHours userId={mockUserId} userName={mockUserName} />)
       
@@ -837,10 +830,8 @@ describe('WorkHours Page', () => {
       await clickListTab(user)
       
       await waitFor(() => {
-        expect(screen.getByRole('table')).toBeInTheDocument()
-        const table = screen.getByRole('table')
-        expect(within(table).getByText('Datum')).toBeInTheDocument()
-        expect(within(table).getByText('Aktionen')).toBeInTheDocument()
+        expect(document.querySelectorAll('.entry-row').length).toBeGreaterThan(0)
+        expect(screen.getAllByTitle('Bearbeiten').length).toBeGreaterThan(0)
       })
     })
   })
@@ -982,7 +973,8 @@ describe('WorkHours Page', () => {
       const saveButton = screen.getByRole('button', { name: /eintrag speichern/i })
       await user.click(saveButton)
       
-      expect(alertMock).toHaveBeenCalledWith('Bitte wähle eine Stadt aus!')
+      // Validation is shown in the in-app AlertModal (not window.alert)
+      expect(await screen.findByText(/Bitte wähle eine (Stadt|Straße) aus!/)).toBeInTheDocument()
       
       alertMock.mockRestore()
     })

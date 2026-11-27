@@ -75,3 +75,5 @@ scripts/replace-with-demo-data.mjs
 
 # Real data files (city-specific data)
 scripts/insert-hof-data.sql
+# Private data (customer addresses, coordinates) - never commit
+private/

@@ -28,8 +28,8 @@ vi.mock('../pages/Login', () => ({
 }))
 
 vi.mock('../pages/Cities', () => ({
-  default: ({ onLogout }: { onLogout: () => void }) => (
-    <div data-testid="cities-page">
+  default: ({ onLogout, role }: { onLogout: () => void; role: string | null }) => (
+    <div data-testid="cities-page" data-role={role ?? ''}>
       Cities Page
       <button onClick={onLogout}>Logout</button>
     </div>
@@ -219,7 +219,7 @@ describe('App - Loading State Tests', () => {
   })
 
   describe('fetchUserRole Timeout (>5s)', () => {
-    it('should fallback to mitarbeiter role when fetchUserRoleWithCache times out', async () => {
+    it('should fallback to gast (least privilege) when fetchUserRoleWithCache times out', async () => {
       vi.useFakeTimers({ shouldAdvanceTime: true })
 
       const mockUser = createMockUser()
@@ -245,16 +245,16 @@ describe('App - Loading State Tests', () => {
         await vi.advanceTimersByTimeAsync(5100)
       })
 
-      // Should show cities page (with fallback mitarbeiter role)
+      // Should show cities page with least-privilege fallback role
       await waitFor(() => {
-        expect(screen.getByTestId('cities-page')).toBeInTheDocument()
+        expect(screen.getByTestId('cities-page')).toHaveAttribute('data-role', 'gast')
       })
 
       // Loading should be gone
       expect(screen.queryByText('Lade...')).not.toBeInTheDocument()
     }, 10000)
 
-    it('should fallback to mitarbeiter role when fetchUserRoleWithCache returns null', async () => {
+    it('should fallback to gast (least privilege) when fetchUserRoleWithCache returns null', async () => {
       const mockUser = createMockUser()
       const mockSession = createMockSession(mockUser)
 
@@ -273,7 +273,7 @@ describe('App - Loading State Tests', () => {
 
       // Should show cities page
       await waitFor(() => {
-        expect(screen.getByTestId('cities-page')).toBeInTheDocument()
+        expect(screen.getByTestId('cities-page')).toHaveAttribute('data-role', 'gast')
       })
 
       expect(screen.queryByText('Lade...')).not.toBeInTheDocument()
@@ -324,7 +324,7 @@ describe('App - Loading State Tests', () => {
   })
 
   describe('Database Error on Role Fetch', () => {
-    it('should fallback to mitarbeiter and show content when fetchUserRoleWithCache throws', async () => {
+    it('should fallback to gast and show content when fetchUserRoleWithCache throws', async () => {
       const mockUser = createMockUser()
       const mockSession = createMockSession(mockUser)
 
@@ -341,12 +341,31 @@ describe('App - Loading State Tests', () => {
       // Should show loading initially
       expect(screen.getByText('Lade...')).toBeInTheDocument()
 
-      // Should still show cities page (fallback to mitarbeiter)
+      // Should still show cities page (fallback to gast - never a higher role than known)
       await waitFor(() => {
-        expect(screen.getByTestId('cities-page')).toBeInTheDocument()
+        expect(screen.getByTestId('cities-page')).toHaveAttribute('data-role', 'gast')
       })
 
       expect(screen.queryByText('Lade...')).not.toBeInTheDocument()
+    })
+
+    it('should use the last known role of this user when the role fetch fails', async () => {
+      const mockUser = createMockUser()
+      const mockSession = createMockSession(mockUser)
+      localStorage.setItem(`winterdienst_last_role_${mockUser.id}`, 'mitarbeiter')
+
+      vi.mocked(supabase.auth.getSession).mockResolvedValue({
+        data: { session: mockSession },
+        error: null,
+      })
+      vi.mocked(dataCache.fetchUserRoleWithCache).mockRejectedValue(new Error('Database connection failed'))
+
+      renderApp()
+
+      await waitFor(() => {
+        expect(screen.getByTestId('cities-page')).toHaveAttribute('data-role', 'mitarbeiter')
+      })
+      localStorage.removeItem(`winterdienst_last_role_${mockUser.id}`)
     })
   })
 
@@ -476,7 +495,7 @@ describe('App - Loading State Tests', () => {
       })
 
       // Set localStorage flag indicating user creation
-      localStorage.setItem('winterdienst_new_user_data', JSON.stringify({ name: 'New User' }))
+      sessionStorage.setItem('winterdienst_new_user_data', JSON.stringify({ name: 'New User' }))
 
       // Simulate SIGNED_IN event during user creation
       await act(async () => {
@@ -489,7 +508,7 @@ describe('App - Loading State Tests', () => {
       expect(screen.getByTestId('login-page')).toBeInTheDocument()
 
       // Clean up
-      localStorage.removeItem('winterdienst_new_user_data')
+      sessionStorage.removeItem('winterdienst_new_user_data')
     })
   })
 

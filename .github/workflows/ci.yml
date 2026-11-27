@@ -18,19 +18,18 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '18'
+          node-version: '22'
           cache: 'npm'
 
       - name: Install dependencies
         run: npm ci
 
-      # Linter temporarily disabled - fix later
-      # - name: Run linter
-      #   run: npm run lint
+      - name: Run linter
+        run: npm run lint
 
-      # Tests temporarily disabled - jsdom compatibility issue in CI
-      # - name: Run tests
-      #   run: npm run test
+      # jsdom 27 / Vite 7 need Node >= 20 (was the reason tests failed on Node 18)
+      - name: Run tests
+        run: npx vitest run
 
       - name: Build project
         run: npm run build
@@ -47,7 +46,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '18'
+          node-version: '22'
           cache: 'npm'
 
       - name: Install dependencies

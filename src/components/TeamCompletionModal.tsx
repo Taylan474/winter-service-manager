@@ -1,6 +1,9 @@
 import { useState, useEffect, useMemo } from "react";
 import { supabase } from "../lib/supabase";
+import ActivityPicker from "./ActivityPicker";
+import { loadLastActivities, saveLastActivities, type Activity } from "../lib/activities";
 import "../styles/team-completion-modal.css";
+import { safeWrite } from "../lib/safe-write";
 
 interface Street {
   id: string;
@@ -15,7 +18,8 @@ interface TeamCompletionModalProps {
   currentUserId: string;
   preSelectedUsers?: string[]; // Users already assigned (from auf_dem_weg)
   onClose: () => void;
-  onSuccess: (streetTimes: Map<string, { startTime: string; endTime: string }>) => void;
+  // userIds = all selected coworkers (incl. current user)
+  onSuccess: (streetTimes: Map<string, { startTime: string; endTime: string }>, userIds: string[]) => void;
 }
 
 interface LastWorkInfo {
@@ -55,6 +59,8 @@ export default function TeamCompletionModal({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [isLoadingUsers, setIsLoadingUsers] = useState(true);
+  // Pre-fill with last used activities on this device
+  const [activities, setActivities] = useState<Activity[]>(() => loadLastActivities());
 
   const presetDurations = streets.length > 1 
     ? [5, 10, 15, 20, 30, 45] // Shorter options for multiple streets (quick salt throwing)
@@ -297,6 +303,7 @@ export default function TeamCompletionModal({
     
     setIsSubmitting(true);
     setError(null);
+    saveLastActivities(activities);
 
     try {
       // Create work logs for all selected users and all streets
@@ -312,13 +319,14 @@ export default function TeamCompletionModal({
           p_end_time: times.endTime,
           p_user_ids: selectedUsers,
           p_notes: `Auto-erstellt für ${street.name}`,
+          p_activities: activities,
         });
 
         if (rpcError) {
           console.warn("RPC failed, falling back to single insert:", rpcError.message);
           
           // Fallback: insert for current user only
-          await supabase
+          await safeWrite(`Arbeitszeit für ${street.name}`, () => supabase
             .from("work_logs")
             .insert({
               user_id: currentUserId,
@@ -327,11 +335,12 @@ export default function TeamCompletionModal({
               start_time: times.startTime,
               end_time: times.endTime,
               notes: `Auto-erstellt für ${street.name}`,
-            });
+              activities,
+            }));
         }
       }
 
-      onSuccess(allStreetTimes);
+      onSuccess(allStreetTimes, selectedUsers);
     } catch (err) {
       console.error("Error creating work logs:", err);
       setError("Ein Fehler ist aufgetreten");
@@ -373,6 +382,12 @@ export default function TeamCompletionModal({
               </div>
             </div>
           )}
+
+          {/* Activity selection (Schnee / Salz / Splitt) */}
+          <div className="section">
+            <h4>Was wurde gemacht?</h4>
+            <ActivityPicker value={activities} onChange={setActivities} />
+          </div>
 
           {/* Coworker selection */}
           <div className="section">

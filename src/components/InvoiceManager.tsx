@@ -7,6 +7,7 @@ import ConfirmModal from './ConfirmModal';
 import AlertModal from './AlertModal';
 import DateInput from './DateInput';
 import type { Invoice, InvoiceItem, Customer, InvoiceTemplate, InvoiceFormData, InvoiceItemFormData } from '../types/billing';
+import { toLocalDateString } from "../lib/date-utils";
 
 type InvoiceManagerProps = {
   role: 'admin' | 'mitarbeiter' | 'gast' | null;
@@ -45,8 +46,8 @@ export default function InvoiceManager({ role, userId }: InvoiceManagerProps) {
   const [formData, setFormData] = useState<InvoiceFormData>({
     customer_id: '',
     template_id: '',
-    issue_date: new Date().toISOString().split('T')[0],
-    due_date: new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
+    issue_date: toLocalDateString(new Date()),
+    due_date: toLocalDateString(new Date(Date.now() + 14 * 24 * 60 * 60 * 1000)),
     period_start: '',
     period_end: '',
     notes: '',
@@ -137,8 +138,8 @@ export default function InvoiceManager({ role, userId }: InvoiceManagerProps) {
       setFormData({
         customer_id: '',
         template_id: defaultTemplate?.id || '',
-        issue_date: new Date().toISOString().split('T')[0],
-        due_date: new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
+        issue_date: toLocalDateString(new Date()),
+        due_date: toLocalDateString(new Date(Date.now() + 14 * 24 * 60 * 60 * 1000)),
         period_start: '',
         period_end: '',
         notes: '',

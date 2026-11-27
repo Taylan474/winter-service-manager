@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react";
 import { supabase } from "../lib/supabase";
 import "../styles/team-completion-modal.css";
+import { safeWrite } from "../lib/safe-write";
 
 interface Street {
   id: string;
@@ -72,7 +73,7 @@ export default function BatchStartModal({
       
       // Update status for all streets
       for (const street of streets) {
-        await supabase
+        await safeWrite(`Start von ${street.name}`, () => supabase
           .from("daily_street_status")
           .upsert({
             street_id: street.id,
@@ -82,10 +83,10 @@ export default function BatchStartModal({
             assigned_users: selectedUsers,
             changed_by: currentUserId,
             updated_at: now,
-          }, { onConflict: "street_id,date" });
+          }, { onConflict: "street_id,date" }));
 
         // Also update street_status_entries
-        await supabase
+        await safeWrite(`Start von ${street.name}`, () => supabase
           .from("street_status_entries")
           .upsert({
             street_id: street.id,
@@ -96,7 +97,7 @@ export default function BatchStartModal({
             assigned_users: selectedUsers,
             changed_by: currentUserId,
             updated_at: now,
-          }, { onConflict: "street_id,date,round_number" });
+          }, { onConflict: "street_id,date,round_number" }));
       }
 
       onSuccess(selectedUsers);
@@ -119,7 +120,7 @@ export default function BatchStartModal({
               <circle cx="5.5" cy="18.5" r="2.5" />
               <circle cx="18.5" cy="18.5" r="2.5" />
             </svg>
-            {streets.length} Straßen starten
+            {streets.length === 1 ? `${streets[0].name} starten` : `${streets.length} Straßen starten`}
           </h3>
           <button className="close-btn" onClick={onClose} type="button">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">

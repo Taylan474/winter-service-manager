@@ -118,7 +118,8 @@ Object.defineProperty(window, 'matchMedia', {
 }))
 
 // Mock IntersectionObserver
-(globalThis as Record<string, unknown>).IntersectionObserver = vi.fn().mockImplementation(() => ({
+// (leading semicolon: otherwise this line is parsed as a call on the previous expression)
+;(globalThis as Record<string, unknown>).IntersectionObserver = vi.fn().mockImplementation(() => ({
   observe: vi.fn(),
   unobserve: vi.fn(),
   disconnect: vi.fn(),

@@ -4,6 +4,7 @@ import { fetchPricingWithCache, invalidatePricingCache } from '../lib/data-cache
 import ConfirmModal from './ConfirmModal';
 import DateInput from './DateInput';
 import type { Pricing, PricingFormData } from '../types/billing';
+import { toLocalDateString } from "../lib/date-utils";
 
 const UNIT_LABELS: Record<Pricing['unit'], string> = {
   hour: 'Pro Stunde',
@@ -18,7 +19,7 @@ const emptyForm: PricingFormData = {
   unit: 'hour',
   price_per_unit: 0,
   tax_rate: 19,
-  valid_from: new Date().toISOString().split('T')[0],
+  valid_from: toLocalDateString(new Date()),
   valid_until: '',
   is_active: true,
 };
@@ -80,7 +81,7 @@ export default function PricingManager() {
       unit: formData.unit,
       price_per_unit: formData.price_per_unit,
       tax_rate: formData.tax_rate ?? 19,
-      valid_from: formData.valid_from || new Date().toISOString().split('T')[0],
+      valid_from: formData.valid_from || toLocalDateString(new Date()),
       valid_until: formData.valid_until || null,
       is_active: formData.is_active ?? true,
     };

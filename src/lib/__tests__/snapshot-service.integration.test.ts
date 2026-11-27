@@ -37,7 +37,7 @@ const supabaseAvailable = await isSupabaseAvailable();
 
 describe.skipIf(!supabaseAvailable)('Snapshot Service Integration Tests', () => {
   let supabase: SupabaseClient;
-  let createdSnapshotIds: string[] = [];
+  const createdSnapshotIds: string[] = [];
 
   beforeAll(async () => {
     // Create service role client for tests (bypasses RLS)

@@ -1,0 +1,91 @@
+/* Activity picker (Schnee / Salz / Splitt) - mobile first */
+
+.activity-picker {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0.6rem;
+}
+
+.activity-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.25rem;
+  min-height: 72px;
+  padding: 0.6rem 0.4rem;
+  background: rgba(255, 255, 255, 0.04);
+  border: 2px solid rgba(255, 255, 255, 0.1);
+  border-radius: 14px;
+  color: #ccc;
+  font-size: 0.95rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, transform 0.1s;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+  user-select: none;
+}
+
+.activity-btn:active {
+  transform: scale(0.96);
+}
+
+.activity-btn .activity-icon {
+  font-size: 1.6rem;
+  line-height: 1;
+  filter: grayscale(0.7);
+  opacity: 0.7;
+  transition: filter 0.15s, opacity 0.15s;
+}
+
+.activity-btn.active {
+  background: color-mix(in srgb, var(--activity-color) 18%, transparent);
+  border-color: var(--activity-color);
+  color: #fff;
+}
+
+.activity-btn.active .activity-icon {
+  filter: none;
+  opacity: 1;
+}
+
+@media (hover: hover) {
+  .activity-btn:hover {
+    border-color: color-mix(in srgb, var(--activity-color) 60%, transparent);
+  }
+}
+
+/* Compact variant (edit modal) - still >= 48px tap target */
+.activity-picker.compact .activity-btn {
+  min-height: 52px;
+  flex-direction: row;
+  gap: 0.4rem;
+}
+
+.activity-picker.compact .activity-icon {
+  font-size: 1.2rem;
+}
+
+/* Read-only badges in lists */
+.activity-badges {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+  margin-left: 0.4rem;
+  vertical-align: middle;
+}
+
+.activity-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+  font-size: 0.7rem;
+  font-weight: 600;
+  padding: 0.15rem 0.45rem;
+  border-radius: 999px;
+  color: var(--activity-color);
+  background: color-mix(in srgb, var(--activity-color) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--activity-color) 40%, transparent);
+  white-space: nowrap;
+}
