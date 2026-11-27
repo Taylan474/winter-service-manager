@@ -17,6 +17,12 @@ vi.mock('../../lib/supabase', () => ({
   },
 }))
 
+// Feature flags come from .env (VITE_ENABLE_BG_FILTER) - fix them for tests so CI (no .env) behaves the same
+vi.mock('../../lib/company-config', async () => {
+  const actual = await vi.importActual<typeof import('../../lib/company-config')>('../../lib/company-config')
+  return { ...actual, FEATURE_FLAGS: { ...actual.FEATURE_FLAGS, enableBGFilter: true } }
+})
+
 // Mock locale-config
 vi.mock('../../lib/locale-config', async () => {
   const actual = await vi.importActual('../../lib/locale-config')

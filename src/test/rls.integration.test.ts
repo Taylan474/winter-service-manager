@@ -23,7 +23,9 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 
 // Skip these tests if local Supabase is not running
 const describeIntegration = (
-  process.env.INTEGRATION_TESTS === 'true' || process.env.CI === 'true'
+  // Only when explicitly requested (npm run test:integration) - needs a running local Supabase.
+  // Not on CI=true: GitHub Actions has no Supabase instance.
+  process.env.INTEGRATION_TESTS === 'true'
 ) ? describe : describe.skip;
 
 describeIntegration('RLS Policies - Integration Tests', () => {
