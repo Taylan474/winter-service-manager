@@ -437,3 +437,43 @@ justify-content: center;
   border-color: rgba(37, 99, 235, 0.6);
   color: #93c5fd;
 }
+
+/* Second "erledigt" action in the multi-select bar (with work time) */
+.action-btn.erledigt-zeit {
+  background: transparent;
+  color: #34d399;
+  border: 1px solid rgba(16, 185, 129, 0.6) !important;
+}
+
+.action-btn.neue-runde {
+  background: linear-gradient(135deg, #3b82f6, #2563eb);
+  color: #fff;
+}
+
+.action-bar-buttons .action-btn:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+/* "Team: Du, Ahmet" chip next to "Mehrere wählen" */
+.team-chip-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.6rem 1rem;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  background: #1f1f1f;
+  color: #d1d5db;
+  font-family: inherit;
+  font-size: 0.9rem;
+  cursor: pointer;
+}
+
+.team-chip-btn strong {
+  color: #fff;
+}
+
+.team-chip-btn:hover {
+  border-color: rgba(59, 130, 246, 0.6);
+}

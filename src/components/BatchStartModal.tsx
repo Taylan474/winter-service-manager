@@ -2,6 +2,8 @@ import { useState, useEffect } from "react";
 import { supabase } from "../lib/supabase";
 import "../styles/team-completion-modal.css";
 import { safeWrite } from "../lib/safe-write";
+import { loadTeam, saveTeam } from "../lib/team-memory";
+import { fetchDayStatuses } from "../lib/street-status";
 
 interface Street {
   id: string;
@@ -28,7 +30,7 @@ export default function BatchStartModal({
   onSuccess,
 }: BatchStartModalProps) {
   const [users, setUsers] = useState<{ id: string; name: string }[]>([]);
-  const [selectedUsers, setSelectedUsers] = useState<string[]>([currentUserId]);
+  const [selectedUsers, setSelectedUsers] = useState<string[]>(() => loadTeam(date, currentUserId));
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isLoadingUsers, setIsLoadingUsers] = useState(true);
 
@@ -67,9 +69,16 @@ export default function BatchStartModal({
     if (isSubmitting) return;
     
     setIsSubmitting(true);
+    saveTeam(date, selectedUsers);
 
     try {
       const now = new Date().toISOString();
+
+      // Current round per street, so round 2+ doesn't overwrite the history of round 1
+      const roundByStreet = new Map<string, number>();
+      (await fetchDayStatuses(streets.map((s) => s.id), date)).forEach((r) =>
+        roundByStreet.set(r.street_id, r.current_round ?? 1)
+      );
       
       // Update status for all streets
       for (const street of streets) {
@@ -82,6 +91,7 @@ export default function BatchStartModal({
             started_at: now,
             assigned_users: selectedUsers,
             changed_by: currentUserId,
+            current_round: roundByStreet.get(street.id) ?? 1,
             updated_at: now,
           }, { onConflict: "street_id,date" }));
 
@@ -91,7 +101,7 @@ export default function BatchStartModal({
           .upsert({
             street_id: street.id,
             date: date,
-            round_number: 1,
+            round_number: roundByStreet.get(street.id) ?? 1,
             status: "auf_dem_weg",
             started_at: now,
             assigned_users: selectedUsers,

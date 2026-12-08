@@ -4,8 +4,17 @@ import { MapContainer, TileLayer, Marker, Circle, CircleMarker, Tooltip, useMapE
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import { supabase } from "../lib/supabase";
-import { markStreetsDone, resetStreetToOpen, toDateString, type StreetStatus } from "../lib/street-status";
+import {
+  markStreetsDone,
+  quickMarkDone,
+  resetStreetToOpen,
+  startNewRounds,
+  toDateString,
+  type StreetStatus,
+} from "../lib/street-status";
+import { loadTeam } from "../lib/team-memory";
 import TeamCompletionModal from "../components/TeamCompletionModal";
+import TeamPickerModal from "../components/TeamPickerModal";
 import BatchStartModal from "../components/BatchStartModal";
 import ConfirmModal from "../components/ConfirmModal";
 import "../styles/mapview.css";
@@ -60,15 +69,17 @@ const STATUS_LABELS: Record<StreetStatus, string> = {
   erledigt: "Erledigt",
 };
 
-// Cache marker icons (one per status/selected combination)
+// Cache marker icons (one per status/selected/picked combination)
 const iconCache = new Map<string, L.DivIcon>();
-function pinIcon(status: StreetStatus, selected: boolean): L.DivIcon {
-  const key = `${status}-${selected}`;
+function pinIcon(status: StreetStatus, selected: boolean, picked = false): L.DivIcon {
+  const key = `${status}-${selected}-${picked}`;
   let icon = iconCache.get(key);
   if (!icon) {
     icon = L.divIcon({
       className: "map-pin-wrap",
-      html: `<div class="map-pin ${status}${selected ? " selected" : ""}"><span class="map-pin-dot"></span></div>`,
+      html: `<div class="map-pin ${status}${selected ? " selected" : ""}${picked ? " picked" : ""}"><span class="map-pin-dot"></span>${
+        picked ? '<span class="map-pin-check">✓</span>' : ""
+      }</div>`,
       iconSize: [44, 44],
       iconAnchor: [22, 22],
     });
@@ -155,6 +166,20 @@ export default function MapView({ role, user }: MapViewProps) {
   const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
   const [confirmResetId, setConfirmResetId] = useState<string | null>(null);
 
+  // Team remembered for today (used by one-tap "Abhaken")
+  const [team, setTeam] = useState<string[]>(() => loadTeam(toDateString(new Date()), user.id));
+  const [showTeamPicker, setShowTeamPicker] = useState(false);
+  const [quickBusy, setQuickBusy] = useState(false);
+
+  // Multi-select: tap several pins, then one action for all of them
+  const [multiMode, setMultiMode] = useState(false);
+  const [pickedIds, setPickedIds] = useState<Set<string>>(new Set());
+  const [batchModal, setBatchModal] = useState<"done" | "start" | null>(null);
+
+  // "Neue Runde" for the whole city or one Gebiet
+  const [showRoundSheet, setShowRoundSheet] = useState(false);
+  const [confirmRound, setConfirmRound] = useState<{ label: string; ids: string[] } | null>(null);
+
   const fittedCityRef = useRef<string | null>(null);
 
   const cityId = searchParams.get("stadt");
@@ -236,6 +261,8 @@ export default function MapView({ role, user }: MapViewProps) {
     setSelectedId(null);
     setPlacingId(null);
     setShowUnplaced(false);
+    setMultiMode(false);
+    setPickedIds(new Set());
     load();
     return () => {
       cancelled = true;
@@ -347,6 +374,25 @@ export default function MapView({ role, user }: MapViewProps) {
     return c;
   }, [placed, statusOf]);
 
+  const teamLabel = useMemo(
+    () => team.map((uid) => (uid === user.id ? "Du" : (userNames.get(uid) ?? "").split(" ")[0])).filter(Boolean).join(", "),
+    [team, userNames, user.id]
+  );
+
+  // Done streets (incl. those without a map point) for "Neue Runde": whole city + per Gebiet
+  const roundGroups = useMemo(() => {
+    const done = streets.filter((s) => statusOf(s.id) === "erledigt");
+    const byArea = new Map<string, string[]>();
+    done.forEach((s) => {
+      const key = s.area_id ?? "";
+      byArea.set(key, [...(byArea.get(key) ?? []), s.id]);
+    });
+    const areas = Array.from(byArea.entries())
+      .map(([areaId, ids]) => ({ label: areaNames.get(areaId) || "Ohne Gebiet", ids }))
+      .sort((a, b) => a.label.localeCompare(b.label, "de"));
+    return { all: done.map((s) => s.id), areas };
+  }, [streets, statusOf, areaNames]);
+
   const selected = streets.find((s) => s.id === selectedId) ?? null;
   const placingStreet = streets.find((s) => s.id === placingId) ?? null;
 
@@ -435,7 +481,44 @@ export default function MapView({ role, user }: MapViewProps) {
     showToast("Zurück auf offen");
   };
 
+  const togglePick = (id: string) =>
+    setPickedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+
+  const exitMultiMode = () => {
+    setMultiMode(false);
+    setPickedIds(new Set());
+    setBatchModal(null);
+  };
+
+  const pickedStreets = streets.filter((s) => pickedIds.has(s.id));
+
+  // Abhaken for all picked pins (today's team, no work logs)
+  const quickDonePicked = async () => {
+    if (quickBusy || pickedIds.size === 0) return;
+    setQuickBusy(true);
+    const ids = Array.from(pickedIds).filter((id) => statusOf(id) !== "erledigt");
+    if (ids.length === 0) {
+      showToast("Alle ausgewählten Orte sind schon erledigt");
+      return;
+    }
+    const teams = await quickMarkDone(ids, today, team, user.id);
+    setQuickBusy(false);
+    setStatuses((prev) => {
+      const next = new Map(prev);
+      ids.forEach((id) => next.set(id, { status: "erledigt", assignedUsers: teams.get(id) ?? team }));
+      return next;
+    });
+    exitMultiMode();
+    showToast(`✓ ${ids.length} Ort(e) abgehakt`);
+  };
+
   const handleMapClick = (latlng: L.LatLng) => {
+    if (multiMode) return; // taps next to a pin must not lose the selection
     if (placingId) {
       savePosition(placingId, latlng.lat, latlng.lng);
       return;
@@ -496,6 +579,30 @@ export default function MapView({ role, user }: MapViewProps) {
     showToast("Als erledigt gespeichert");
   };
 
+  // One tap: mark as done with today's team, no work log (hours are entered later)
+  const quickDone = async (streetId: string) => {
+    if (quickBusy) return;
+    setQuickBusy(true);
+    const teams = await quickMarkDone([streetId], today, team, user.id);
+    setQuickBusy(false);
+    setStatuses((prev) => new Map(prev).set(streetId, { status: "erledigt", assignedUsers: teams.get(streetId) ?? team }));
+    setSelectedId(null);
+    showToast("✓ Abgehakt");
+  };
+
+  const runNewRound = async (ids: string[]) => {
+    setConfirmRound(null);
+    setShowRoundSheet(false);
+    exitMultiMode();
+    const changed = await startNewRounds(ids, today, user.id);
+    setStatuses((prev) => {
+      const next = new Map(prev);
+      changed.forEach((id) => next.set(id, { status: "offen", assignedUsers: [] }));
+      return next;
+    });
+    showToast(`Neue Runde für ${changed.length} Ort(e)`);
+  };
+
   // ---- Render ----
   if (role === "gast") {
     return (
@@ -533,8 +640,14 @@ export default function MapView({ role, user }: MapViewProps) {
           <Marker
             key={s.id}
             position={[s.lat, s.lng]}
-            icon={pinIcon(statusOf(s.id), s.id === selectedId)}
-            eventHandlers={{ click: () => !placingId && selectStreet(s) }}
+            icon={pinIcon(statusOf(s.id), !multiMode && s.id === selectedId, multiMode && pickedIds.has(s.id))}
+            eventHandlers={{
+              click: () => {
+                if (placingId) return;
+                if (multiMode) togglePick(s.id);
+                else selectStreet(s);
+              },
+            }}
             zIndexOffset={s.id === selectedId ? 1000 : statusOf(s.id) === "erledigt" ? 0 : 500}
           >
             {statusOf(s.id) === "auf_dem_weg" ? (
@@ -605,6 +718,11 @@ export default function MapView({ role, user }: MapViewProps) {
           <span className="map-stat offen">{counts.offen} offen</span>
           {counts.auf_dem_weg > 0 && <span className="map-stat auf_dem_weg">{counts.auf_dem_weg} unterwegs</span>}
           <span className="map-stat erledigt">{counts.erledigt} erledigt</span>
+          {canChangeStatus && !multiMode && roundGroups.all.length > 0 && (
+            <button className="map-stat new-round" onClick={() => { setSelectedId(null); setShowRoundSheet(true); }}>
+              ↻ Neue Runde
+            </button>
+          )}
           {isAdmin && unplaced.length > 0 && (
             <button className="map-stat unplaced" onClick={() => setShowUnplaced(true)}>
               {unplaced.length} ohne Punkt
@@ -670,8 +788,27 @@ export default function MapView({ role, user }: MapViewProps) {
       )}
 
       {/* Floating buttons */}
-      {!placingId && (
+      {!placingId && !multiMode && (
         <div className={`map-fabs ${selected ? "with-sheet" : ""}`}>
+          {canChangeStatus && (
+            <button
+              className="map-fab"
+              onClick={() => {
+                setSelectedId(null);
+                setShowRoundSheet(false);
+                setMultiMode(true);
+              }}
+              aria-label="Mehrere Orte auswählen"
+            >
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <rect x="3" y="3" width="7" height="7" rx="1" />
+                <rect x="14" y="3" width="7" height="7" rx="1" />
+                <rect x="3" y="14" width="7" height="7" rx="1" />
+                <polyline points="14 17.5 16.5 20 21 15" />
+              </svg>
+              <span>Mehrere</span>
+            </button>
+          )}
           <button className="map-fab" onClick={goToNearestOpen} aria-label="Nächster offener Ort">
             <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
               <polygon points="3 11 22 2 13 21 11 13 3 11" />
@@ -697,8 +834,54 @@ export default function MapView({ role, user }: MapViewProps) {
         </div>
       )}
 
+      {/* Multi-select action bar */}
+      {multiMode && (
+        <div className="map-multi-bar" role="toolbar" aria-label="Mehrere Orte">
+          <div className="map-multi-head">
+            <strong>
+              {pickedIds.size === 0 ? "Orte auf der Karte antippen" : `${pickedIds.size} ausgewählt`}
+            </strong>
+            <button className="map-btn ghost" onClick={exitMultiMode}>Fertig</button>
+          </div>
+          {pickedIds.size > 0 && (
+            <>
+              <div className="map-multi-names">{pickedStreets.map((s) => s.name).join(" · ")}</div>
+              <div className="map-multi-actions">
+                <button className="map-action done" onClick={quickDonePicked} disabled={quickBusy}>
+                  ✓ Abhaken
+                </button>
+                <button className="map-action start" onClick={() => setBatchModal("start")}>
+                  Auf dem Weg
+                </button>
+              </div>
+              <div className="map-quick-meta">
+                <button className="map-team-btn" onClick={() => setShowTeamPicker(true)}>
+                  👥 Team: <strong>{teamLabel || "Du"}</strong> <span>ändern</span>
+                </button>
+                <button className="map-team-btn" onClick={() => setBatchModal("done")}>
+                  ⏱ Mit Zeit erfassen
+                </button>
+              </div>
+              {pickedStreets.some((s) => statusOf(s.id) === "erledigt") && (
+                <button
+                  className="map-btn ghost map-multi-round"
+                  onClick={() =>
+                    setConfirmRound({
+                      label: "der Auswahl",
+                      ids: pickedStreets.filter((s) => statusOf(s.id) === "erledigt").map((s) => s.id),
+                    })
+                  }
+                >
+                  ↻ Neue Runde für erledigte ({pickedStreets.filter((s) => statusOf(s.id) === "erledigt").length})
+                </button>
+              )}
+            </>
+          )}
+        </div>
+      )}
+
       {/* Detail sheet */}
-      {selected && !placingId && (
+      {selected && !placingId && !multiMode && (
         <div className="map-sheet" role="dialog" aria-label={selected.name}>
           <div className="map-sheet-handle" />
           <div className="map-sheet-header">
@@ -766,12 +949,23 @@ export default function MapView({ role, user }: MapViewProps) {
                 </button>
               )}
               {selectedStatus !== "erledigt" ? (
-                <button className="map-action done" onClick={() => setShowDoneModal(true)}>
-                  ✓ Erledigt
+                <button className="map-action done" onClick={() => quickDone(selected.id)} disabled={quickBusy}>
+                  ✓ Abhaken
                 </button>
               ) : (
                 <div className="map-done-info">✓ Heute erledigt</div>
               )}
+            </div>
+          )}
+
+          {canChangeStatus && selectedStatus !== "erledigt" && (
+            <div className="map-quick-meta">
+              <button className="map-team-btn" onClick={() => setShowTeamPicker(true)}>
+                👥 Team: <strong>{teamLabel || "Du"}</strong> <span>ändern</span>
+              </button>
+              <button className="map-team-btn" onClick={() => setShowDoneModal(true)}>
+                ⏱ Mit Zeit erfassen
+              </button>
             </div>
           )}
 
@@ -828,6 +1022,66 @@ export default function MapView({ role, user }: MapViewProps) {
         </div>
       )}
 
+      {/* "Neue Runde" chooser: whole city or one Gebiet */}
+      {showRoundSheet && (
+        <div className="map-sheet tall" role="dialog" aria-label="Neue Runde">
+          <div className="map-sheet-handle" />
+          <div className="map-sheet-header">
+            <div>
+              <h3>↻ Neue Runde</h3>
+              <div className="map-sheet-meta">Erledigte Orte werden wieder auf offen gesetzt</div>
+            </div>
+            <button className="map-sheet-close" onClick={() => setShowRoundSheet(false)} aria-label="Schließen">
+              <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round">
+                <line x1="18" y1="6" x2="6" y2="18" />
+                <line x1="6" y1="6" x2="18" y2="18" />
+              </svg>
+            </button>
+          </div>
+          <div className="map-unplaced-list">
+            <button
+              className="map-unplaced-item"
+              onClick={() => setConfirmRound({ label: `ganz ${city?.name ?? ""}`, ids: roundGroups.all })}
+            >
+              <span><strong>Ganze Stadt</strong></span>
+              <small>{roundGroups.all.length} erledigt</small>
+            </button>
+            {roundGroups.areas.map((g) => (
+              <button
+                key={g.label}
+                className="map-unplaced-item"
+                onClick={() => setConfirmRound({ label: `Gebiet "${g.label}"`, ids: g.ids })}
+              >
+                <span>{g.label}</span>
+                <small>{g.ids.length} erledigt</small>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {confirmRound && (
+        <ConfirmModal
+          title="Neue Runde starten?"
+          message={`${confirmRound.ids.length} erledigte Orte in ${confirmRound.label} werden wieder auf offen gesetzt (z.B. weil es nochmal geschneit hat). Die bisherigen Runden und Arbeitszeiten bleiben erhalten.`}
+          confirmText="Neue Runde"
+          onConfirm={() => runNewRound(confirmRound.ids)}
+          onCancel={() => setConfirmRound(null)}
+        />
+      )}
+
+      {showTeamPicker && (
+        <TeamPickerModal
+          date={today}
+          currentUserId={user.id}
+          onClose={() => setShowTeamPicker(false)}
+          onSaved={(ids) => {
+            setTeam(ids);
+            setShowTeamPicker(false);
+          }}
+        />
+      )}
+
       {toast && <div className="map-toast">{toast}</div>}
 
       {confirmResetId && (
@@ -863,7 +1117,44 @@ export default function MapView({ role, user }: MapViewProps) {
           currentUserId={user.id}
           preSelectedUsers={statuses.get(selected.id)?.assignedUsers ?? []}
           onClose={() => setShowDoneModal(false)}
-          onSuccess={handleDone}
+          onSuccess={(times, userIds) => {
+            setTeam(loadTeam(today, user.id));
+            return handleDone(times, userIds);
+          }}
+        />
+      )}
+
+      {batchModal === "done" && pickedStreets.length > 0 && (
+        <TeamCompletionModal
+          streets={pickedStreets.map((s) => ({ id: s.id, name: s.name }))}
+          date={today}
+          currentUserId={user.id}
+          preSelectedUsers={Array.from(new Set(pickedStreets.flatMap((s) => statuses.get(s.id)?.assignedUsers ?? [])))}
+          onClose={() => setBatchModal(null)}
+          onSuccess={async (times, userIds) => {
+            setTeam(loadTeam(today, user.id));
+            await handleDone(times, userIds);
+            exitMultiMode();
+          }}
+        />
+      )}
+
+      {batchModal === "start" && pickedStreets.length > 0 && (
+        <BatchStartModal
+          streets={pickedStreets.map((s) => ({ id: s.id, name: s.name }))}
+          date={today}
+          currentUserId={user.id}
+          onClose={() => setBatchModal(null)}
+          onSuccess={(userIds) => {
+            setTeam(loadTeam(today, user.id));
+            setStatuses((prev) => {
+              const next = new Map(prev);
+              pickedStreets.forEach((s) => next.set(s.id, { status: "auf_dem_weg", assignedUsers: userIds }));
+              return next;
+            });
+            exitMultiMode();
+            showToast(`${pickedStreets.length} Ort(e) gestartet`);
+          }}
         />
       )}
 
@@ -875,6 +1166,7 @@ export default function MapView({ role, user }: MapViewProps) {
           onClose={() => setShowStartModal(false)}
           onSuccess={(userIds) => {
             setShowStartModal(false);
+            setTeam(loadTeam(today, user.id));
             setStatuses((prev) => new Map(prev).set(selected.id, { status: "auf_dem_weg", assignedUsers: userIds }));
             showToast("Gestartet");
           }}

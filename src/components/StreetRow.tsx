@@ -7,6 +7,8 @@ import TeamCompletionModal from "./TeamCompletionModal";
 import "../styles/streetrow.css";
 import { toLocalDateString } from "../lib/date-utils";
 import { safeWrite } from "../lib/safe-write";
+import { quickMarkDone } from "../lib/street-status";
+import { loadTeam } from "../lib/team-memory";
 
 type StreetStatus = "offen" | "auf_dem_weg" | "erledigt";
 type UserRole = "admin" | "mitarbeiter" | "gast" | null;
@@ -364,6 +366,15 @@ export default function StreetRow({
     setAssignedUsers([]);
   };
 
+  // One tap: "erledigt" with today's team, no work log and no popup
+  const quickDone = async () => {
+    if (role === "gast" || !currentUserId) return;
+    const teams = await quickMarkDone([street.id], dateString, loadTeam(dateString, currentUserId), currentUserId);
+    setStatus("erledigt");
+    setFinishedAt(dateString === toLocalDateString(new Date()) ? new Date().toISOString() : null);
+    setAssignedUsers(teams.get(street.id) ?? [currentUserId]);
+  };
+
   const updateStatus = (newStatus: StreetStatus) => {
     if (role === "gast") {
       setAlertModal({ show: true, message: "Sie haben keine Berechtigung, den Status zu ändern." });
@@ -494,6 +505,21 @@ export default function StreetRow({
               <div className="status-icon">{getStatusIcon(status)}</div>
             </div>
             
+            {/* One-tap done (no time, no popup) */}
+            {status !== "erledigt" && role !== "gast" && !disabled && (
+              <button
+                className="quick-done-btn"
+                onClick={quickDone}
+                title="Abhaken – als erledigt markieren, ohne Arbeitszeit (Team von heute)"
+                aria-label="Abhaken"
+              >
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3">
+                  <polyline points="20 6 9 17 4 12" />
+                </svg>
+                Abhaken
+              </button>
+            )}
+
             {/* Button for new round when status is done */}
             {status === "erledigt" && role !== "gast" && !disabled && (
               <button 

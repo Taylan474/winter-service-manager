@@ -8,6 +8,7 @@ import TouchTimePicker from "../components/TouchTimePicker";
 import TouchCalendar from "../components/TouchCalendar";
 import DateInput from "../components/DateInput";
 import ActivityPicker, { ActivityBadges } from "../components/ActivityPicker";
+import SplitHoursForm from "../components/SplitHoursForm";
 import { formatActivities, loadLastActivities, saveLastActivities, type Activity } from "../lib/activities";
 import "../styles/workhours.css";
 import { toLocalDateString } from "../lib/date-utils";
@@ -46,6 +47,10 @@ type BGFilterType = "all" | "bg" | "private";
 // LocalStorage keys for persisting selections
 const STORAGE_KEY_CITY = 'workhours_last_city';
 const STORAGE_KEY_AREA = 'workhours_last_area';
+const STORAGE_KEY_ENTRY_MODE = 'workhours_entry_mode';
+
+// "single" = one street with its own time, "split" = one time range divided over many streets
+type EntryMode = "single" | "split";
 
 // Quick duration presets for faster entry (in minutes)
 const DURATION_PRESETS = [
@@ -103,6 +108,14 @@ export default function WorkHours({ userId, userName, role }: WorkHoursProps) {
   const [selectedLogIds, setSelectedLogIds] = useState<Set<string>>(new Set());
   const [deleteMultipleConfirm, setDeleteMultipleConfirm] = useState(false);
   const [bgFilter, setBgFilter] = useState<BGFilterType>("all");
+  const [entryMode, setEntryMode] = useState<EntryMode>(() =>
+    localStorage.getItem(STORAGE_KEY_ENTRY_MODE) === "split" ? "split" : "single"
+  );
+
+  const changeEntryMode = (mode: EntryMode) => {
+    setEntryMode(mode);
+    localStorage.setItem(STORAGE_KEY_ENTRY_MODE, mode);
+  };
 
   // Apply duration preset - adds minutes to start time to calculate end time
   const applyDurationPreset = (minutes: number) => {
@@ -1191,6 +1204,48 @@ export default function WorkHours({ userId, userName, role }: WorkHoursProps) {
                   </div>
                 </div>
 
+                {/* Entry mode: one street vs. one time range for many streets */}
+                <div className="entry-mode-toggle" role="tablist">
+                  <button
+                    role="tab"
+                    aria-selected={entryMode === "single"}
+                    className={`entry-mode-btn ${entryMode === "single" ? "active" : ""}`}
+                    onClick={() => changeEntryMode("single")}
+                  >
+                    Eine Straße
+                  </button>
+                  <button
+                    role="tab"
+                    aria-selected={entryMode === "split"}
+                    className={`entry-mode-btn ${entryMode === "split" ? "active" : ""}`}
+                    onClick={() => changeEntryMode("split")}
+                  >
+                    Mehrere Straßen / Gebiete
+                  </button>
+                </div>
+
+                {entryMode === "split" ? (
+                  <SplitHoursForm
+                    key={toLocalDateString(selectedDate)}
+                    userId={userId}
+                    date={selectedDate}
+                    cities={cities}
+                    initialCityId={selectedCityId}
+                    onCityChange={(id) => {
+                      setSelectedCityId(id);
+                      setSelectedAreaId("");
+                      setSelectedStreetId("");
+                    }}
+                    onSaved={fetchWorkLogs}
+                    showAlert={(title, message, type) => {
+                      setAlertModal({ show: true, title, message, type });
+                      if (type === "success") {
+                        setTimeout(() => setAlertModal({ show: false, title: "", message: "" }), 2500);
+                      }
+                    }}
+                  />
+                ) : (
+                <>
                 {/* Form Grid */}
                 <div className="entry-form-grid">
                   {/* Location Row */}
@@ -1370,6 +1425,8 @@ export default function WorkHours({ userId, userName, role }: WorkHoursProps) {
                     Alle Einträge anzeigen
                   </button>
                 </div>
+                </>
+                )}
               </div>
 
               {/* Right: Quick Stats & Recent - Collapsible on mobile */}

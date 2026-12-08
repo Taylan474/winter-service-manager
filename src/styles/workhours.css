@@ -1514,3 +1514,244 @@
     margin-top: 0;
   }
 }
+
+/* ===== Entry mode toggle (Eine Straße / Mehrere Straßen) ===== */
+.entry-mode-toggle {
+  display: flex;
+  gap: 0.25rem;
+  padding: 0.25rem;
+  margin-bottom: 1rem;
+  background: #1a1a1a;
+  border: 1px solid #333;
+  border-radius: 12px;
+}
+
+.entry-mode-btn {
+  flex: 1;
+  min-height: 44px;
+  border: none;
+  border-radius: 9px;
+  background: transparent;
+  color: #aaa;
+  font-family: inherit;
+  font-size: 0.95rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.entry-mode-btn.active {
+  background: #646cff;
+  color: #fff;
+}
+
+/* ===== Split hours form ===== */
+.split-count {
+  margin-left: auto;
+  padding: 0.15rem 0.6rem;
+  border-radius: 999px;
+  background: rgba(100, 108, 255, 0.2);
+  color: #a5abff;
+  font-size: 0.8rem;
+}
+
+.split-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin: 0.75rem 0;
+}
+
+.split-toolbar .quick-action-btn,
+.split-user {
+  min-height: 40px;
+  padding: 0.4rem 0.8rem;
+  border-radius: 10px;
+  border: 1px solid #3a3a3a;
+  background: #242424;
+  color: #ddd;
+  font-family: inherit;
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+
+.split-hint {
+  color: #888;
+  font-size: 0.9rem;
+  padding: 0.5rem 0;
+}
+
+.split-areas {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+}
+
+.split-area {
+  border: 1px solid #333;
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.split-area.has-selection {
+  border-color: rgba(100, 108, 255, 0.6);
+}
+
+.split-area-header {
+  display: flex;
+  align-items: stretch;
+}
+
+.split-check {
+  width: 52px;
+  min-height: 48px;
+  flex-shrink: 0;
+  border: none;
+  border-right: 1px solid #333;
+  background: #1f1f1f;
+  color: #fff;
+  font-size: 1.1rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.split-check.checked {
+  background: #646cff;
+}
+
+.split-check.partial {
+  background: rgba(100, 108, 255, 0.35);
+}
+
+.split-area-name {
+  flex: 1;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0 0.9rem;
+  border: none;
+  background: #1f1f1f;
+  color: #fff;
+  font-family: inherit;
+  font-size: 0.95rem;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.split-area-name small {
+  color: #999;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.split-streets {
+  display: flex;
+  flex-direction: column;
+  background: #171717;
+}
+
+.split-street {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  min-height: 44px;
+  padding: 0.35rem 0.9rem;
+  border-top: 1px solid #262626;
+  cursor: pointer;
+  color: #ccc;
+}
+
+.split-street.selected {
+  color: #fff;
+  background: rgba(100, 108, 255, 0.08);
+}
+
+.split-street input {
+  width: 20px;
+  height: 20px;
+  accent-color: #646cff;
+}
+
+.split-street-name {
+  flex: 1;
+}
+
+.split-badge {
+  font-size: 0.7rem;
+  padding: 0.1rem 0.45rem;
+  border-radius: 999px;
+}
+
+.split-badge.done {
+  background: rgba(16, 185, 129, 0.15);
+  color: #34d399;
+}
+
+.split-badge.logged {
+  background: rgba(245, 158, 11, 0.15);
+  color: #fbbf24;
+}
+
+.split-preview {
+  margin: 0 1rem 1rem;
+  padding: 0.75rem 0.9rem;
+  border-radius: 10px;
+  background: rgba(100, 108, 255, 0.1);
+  color: #ddd;
+  font-size: 0.9rem;
+}
+
+.split-preview.error {
+  background: rgba(239, 68, 68, 0.12);
+  color: #fca5a5;
+}
+
+.split-preview.warning {
+  background: rgba(245, 158, 11, 0.12);
+  color: #fcd34d;
+}
+
+.split-preview-range {
+  margin-top: 0.35rem;
+  color: #999;
+  font-size: 0.8rem;
+}
+
+.split-users {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.split-user.selected {
+  border-color: #646cff;
+  background: rgba(100, 108, 255, 0.2);
+  color: #fff;
+}
+
+.split-user:disabled {
+  cursor: default;
+}
+
+.split-option {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin-top: 1rem;
+  color: #ddd;
+  font-size: 0.9rem;
+  cursor: pointer;
+}
+
+.split-option input {
+  width: 20px;
+  height: 20px;
+  accent-color: #10b981;
+}
+
+.split-preview.split-round-warning {
+  margin: 0.75rem 0 0;
+}

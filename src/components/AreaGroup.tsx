@@ -22,6 +22,9 @@ type AreaGroupProps = {
   onToggleStreetSelection?: (streetId: string) => void;
   onSelectAllInArea?: (streetIds: string[]) => void;
   onDeselectAllInArea?: (streetIds: string[]) => void;
+  // "Neue Runde" for the whole Gebiet
+  doneCount?: number;
+  onNewRound?: () => void;
 };
 
 
@@ -40,6 +43,8 @@ export default function AreaGroup({
   onToggleStreetSelection,
   onSelectAllInArea,
   onDeselectAllInArea,
+  doneCount = 0,
+  onNewRound,
 }: AreaGroupProps) {
   const [open, setOpen] = useState(false);
   const [showStreetManager, setShowStreetManager] = useState(false);
@@ -101,6 +106,22 @@ export default function AreaGroup({
           </svg>
           <h3>{area.name}</h3>
         </div>
+        {role !== "gast" && onNewRound && doneCount > 0 && !multiSelectMode && (
+          <button
+            className="area-new-round-btn"
+            onClick={(e) => {
+              e.stopPropagation();
+              onNewRound();
+            }}
+            title="Alle erledigten Straßen dieses Gebiets wieder auf offen setzen"
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <path d="M23 4v6h-6" />
+              <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10" />
+            </svg>
+            Neue Runde ({doneCount})
+          </button>
+        )}
         <span className="street-count">
           {multiSelectMode && someSelected && (
             <span className="selected-count">{streets.filter(s => selectedStreetIds.has(s.id)).length}/</span>

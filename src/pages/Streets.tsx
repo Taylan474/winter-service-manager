@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useMemo } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import { supabase } from "../lib/supabase";
 import { fetchCitiesWithCache, fetchAreasAndStreetsWithCache, invalidateCityDataCaches } from "../lib/data-cache";
@@ -9,6 +9,11 @@ import DatePicker from "../components/DatePicker";
 import Footer from "../components/Footer"; 
 import TeamCompletionModal from "../components/TeamCompletionModal";
 import BatchStartModal from "../components/BatchStartModal";
+import TeamPickerModal from "../components/TeamPickerModal";
+import ConfirmModal from "../components/ConfirmModal";
+import { markStreetsDone, quickMarkDone, startNewRounds } from "../lib/street-status";
+import { loadTeam } from "../lib/team-memory";
+import { notify } from "../lib/notify";
 import "../styles/streets.css";
 
 type UserRole = "admin" | "mitarbeiter" | "gast" | null;
@@ -46,6 +51,17 @@ export default function Streets({ role, user }: StreetsProps) {
   const [showBatchModal, setShowBatchModal] = useState(false);
   const [batchAction, setBatchAction] = useState<"erledigt" | "auf_dem_weg" | null>(null);
   const [currentUserId, setCurrentUserId] = useState<string | null>(null);
+  const [showTeamPicker, setShowTeamPicker] = useState(false);
+  const [teamVersion, setTeamVersion] = useState(0); // bump to re-read the remembered team
+  const [userNames, setUserNames] = useState<Map<string, string>>(new Map());
+  const [confirmRound, setConfirmRound] = useState<{ label: string; ids: string[] } | null>(null);
+  const [isBusy, setIsBusy] = useState(false);
+
+  useEffect(() => {
+    supabase.from("users").select("id, name").then(({ data }) => {
+      setUserNames(new Map((data ?? []).map((u) => [u.id, (u.name ?? "").trim()])));
+    });
+  }, []);
 
   // Get current user ID
   useEffect(() => {
@@ -272,32 +288,62 @@ export default function Streets({ role, user }: StreetsProps) {
   }, [selectedStreetIds, currentUserId, selectedDate, clearSelection, fetchStreetStatuses]);
 
   // Handle batch completion from modal
-  const handleBatchCompletion = useCallback(async (streetTimes: Map<string, { startTime: string; endTime: string }>) => {
-    const dateString = toLocalDateString(selectedDate);
-    
-    // Update each street's status
-    for (const [streetId, times] of streetTimes) {
-      const startTimestamp = new Date(`${dateString}T${times.startTime}:00`).toISOString();
-      const endTimestamp = new Date(`${dateString}T${times.endTime}:00`).toISOString();
-      
-      await safeWrite("Status", () => supabase
-        .from("daily_street_status")
-        .upsert({
-          street_id: streetId,
-          date: dateString,
-          status: "erledigt",
-          started_at: startTimestamp,
-          finished_at: endTimestamp,
-          changed_by: currentUserId,
-          updated_at: new Date().toISOString(),
-        }, { onConflict: "street_id,date" }));
-    }
-    
+  const handleBatchCompletion = useCallback(async (
+    streetTimes: Map<string, { startTime: string; endTime: string }>,
+    userIds: string[]
+  ) => {
+    if (!currentUserId) return;
+    // Same as on the map: status + round history + assigned team
+    await markStreetsDone(streetTimes, toLocalDateString(selectedDate), userIds, currentUserId);
+    setTeamVersion((v) => v + 1);
+
     setShowBatchModal(false);
     setBatchAction(null);
     clearSelection();
     fetchStreetStatuses();
   }, [selectedDate, currentUserId, clearSelection, fetchStreetStatuses]);
+
+  // One tap for all selected streets: "erledigt" with today's team, no work logs
+  const handleBatchQuickDone = useCallback(async () => {
+    if (!currentUserId || selectedStreetIds.size === 0 || isBusy) return;
+    setIsBusy(true);
+    const dateString = toLocalDateString(selectedDate);
+    // Already done streets keep their team and time
+    const ids = Array.from(selectedStreetIds).filter((id) => streetStatuses.get(id)?.status !== "erledigt");
+    if (ids.length > 0) {
+      await quickMarkDone(ids, dateString, loadTeam(dateString, currentUserId), currentUserId);
+    }
+    setIsBusy(false);
+    notify(ids.length > 0 ? `${ids.length} Straße(n) abgehakt` : "Alle ausgewählten Straßen sind schon erledigt", ids.length > 0 ? "success" : "info");
+    clearSelection();
+    fetchStreetStatuses();
+  }, [currentUserId, selectedStreetIds, selectedDate, isBusy, streetStatuses, clearSelection, fetchStreetStatuses]);
+
+  // "Neue Runde" for many streets (multi-select bar or a whole Gebiet)
+  const runNewRound = useCallback(async (ids: string[]) => {
+    setConfirmRound(null);
+    if (!currentUserId) return;
+    setIsBusy(true);
+    const changed = await startNewRounds(ids, toLocalDateString(selectedDate), currentUserId);
+    setIsBusy(false);
+    notify(`Neue Runde für ${changed.length} Straße(n) gestartet`, "success");
+    clearSelection();
+    fetchStreetStatuses();
+  }, [currentUserId, selectedDate, clearSelection, fetchStreetStatuses]);
+
+  const doneIdsOf = useCallback(
+    (ids: string[]) => ids.filter((id) => streetStatuses.get(id)?.status === "erledigt"),
+    [streetStatuses]
+  );
+
+  // teamVersion is bumped whenever the remembered team changes (localStorage is not reactive)
+  const teamLabel = useMemo(() => {
+    if (!currentUserId) return "";
+    return loadTeam(toLocalDateString(selectedDate), currentUserId)
+      .map((id) => (id === currentUserId ? "Du" : (userNames.get(id) ?? "").split(" ")[0]))
+      .filter(Boolean)
+      .join(", ");
+  }, [currentUserId, selectedDate, userNames, teamVersion]);
 
   // Get selected streets data for modal (including assigned users from current status)
   const selectedStreetsData = Array.from(selectedStreetIds).map(id => {
@@ -638,6 +684,13 @@ export default function Streets({ role, user }: StreetsProps) {
               {multiSelectMode ? 'Abbrechen' : 'Mehrere wählen'}
             </button>
           )}
+
+          {/* Team used by the one-tap "Abhaken" buttons */}
+          {role !== "gast" && currentUserId && (
+            <button onClick={() => setShowTeamPicker(true)} className="team-chip-btn" title="Team für Abhaken ändern">
+              👥 Team: <strong>{teamLabel || "Du"}</strong>
+            </button>
+          )}
         </div>
 
         <div className="areas-list">
@@ -692,6 +745,13 @@ export default function Streets({ role, user }: StreetsProps) {
                   onToggleStreetSelection={toggleStreetSelection}
                   onSelectAllInArea={selectAllInArea}
                   onDeselectAllInArea={deselectAllInArea}
+                  doneCount={doneIdsOf(areaStreets.map((s) => s.id)).length}
+                  onNewRound={() =>
+                    setConfirmRound({
+                      label: `Gebiet "${areaObj.name}"`,
+                      ids: doneIdsOf(areaStreets.map((s) => s.id)),
+                    })
+                  }
                 />
               );
             })
@@ -741,17 +801,71 @@ export default function Streets({ role, user }: StreetsProps) {
                 </svg>
                 Auf dem Weg
               </button>
-              <button 
+              <button
                 className="action-btn erledigt"
-                onClick={() => handleBatchStatusChange("erledigt")}
+                onClick={handleBatchQuickDone}
+                disabled={isBusy}
+                title="Als erledigt markieren, ohne Arbeitszeit (Team von heute)"
               >
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                   <polyline points="20 6 9 17 4 12" />
                 </svg>
-                Erledigt
+                Abhaken
+              </button>
+              <button 
+                className="action-btn erledigt-zeit"
+                onClick={() => handleBatchStatusChange("erledigt")}
+                title="Als erledigt markieren und Arbeitszeit eintragen"
+              >
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <circle cx="12" cy="12" r="10" />
+                  <polyline points="12 6 12 12 16 14" />
+                </svg>
+                Mit Zeit
+              </button>
+              <button
+                className="action-btn neue-runde"
+                disabled={isBusy}
+                onClick={() => {
+                  const ids = doneIdsOf(Array.from(selectedStreetIds));
+                  if (ids.length === 0) {
+                    notify("Keine der ausgewählten Straßen ist erledigt", "info");
+                    return;
+                  }
+                  setConfirmRound({ label: "der Auswahl", ids });
+                }}
+                title="Erledigte Straßen wieder auf offen setzen (neue Runde)"
+              >
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <path d="M23 4v6h-6" />
+                  <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10" />
+                </svg>
+                Neue Runde
               </button>
             </div>
           </div>
+        )}
+
+        {confirmRound && (
+          <ConfirmModal
+            title="Neue Runde starten?"
+            message={`${confirmRound.ids.length} erledigte Straße(n) in ${confirmRound.label} werden wieder auf offen gesetzt (z.B. weil es nochmal geschneit hat). Die bisherigen Runden und Arbeitszeiten bleiben erhalten.`}
+            confirmText="Neue Runde"
+            onConfirm={() => runNewRound(confirmRound.ids)}
+            onCancel={() => setConfirmRound(null)}
+          />
+        )}
+
+        {showTeamPicker && currentUserId && (
+          <TeamPickerModal
+            date={toLocalDateString(selectedDate)}
+            currentUserId={currentUserId}
+            onClose={() => setShowTeamPicker(false)}
+            onSaved={() => {
+              setShowTeamPicker(false);
+              setTeamVersion((v) => v + 1);
+            }}
+          />
         )}
 
         {/* Batch completion modal (erledigt) */}
@@ -782,6 +896,7 @@ export default function Streets({ role, user }: StreetsProps) {
             onSuccess={() => {
               setShowBatchModal(false);
               setBatchAction(null);
+              setTeamVersion((v) => v + 1);
               clearSelection();
               fetchStreetStatuses();
             }}

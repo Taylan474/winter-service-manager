@@ -4,6 +4,7 @@ import ActivityPicker from "./ActivityPicker";
 import { loadLastActivities, saveLastActivities, type Activity } from "../lib/activities";
 import "../styles/team-completion-modal.css";
 import { safeWrite } from "../lib/safe-write";
+import { loadTeam, saveTeam } from "../lib/team-memory";
 
 interface Street {
   id: string;
@@ -41,7 +42,7 @@ export default function TeamCompletionModal({
   onSuccess,
 }: TeamCompletionModalProps) {
   const [users, setUsers] = useState<{ id: string; name: string }[]>([]);
-  // Initialize with pre-selected users (from auf_dem_weg) or just current user
+  // Initialize with pre-selected users (from auf_dem_weg) or the team remembered for today
   const [selectedUsers, setSelectedUsers] = useState<string[]>(() => {
     if (preSelectedUsers.length > 0) {
       // Ensure current user is always included
@@ -49,7 +50,7 @@ export default function TeamCompletionModal({
       usersSet.add(currentUserId);
       return Array.from(usersSet);
     }
-    return [currentUserId];
+    return loadTeam(date, currentUserId);
   });
   const [duration, setDuration] = useState<number>(20);
   const [durationInput, setDurationInput] = useState<string>("20");
@@ -304,6 +305,7 @@ export default function TeamCompletionModal({
     setIsSubmitting(true);
     setError(null);
     saveLastActivities(activities);
+    saveTeam(date, selectedUsers);
 
     try {
       // Create work logs for all selected users and all streets

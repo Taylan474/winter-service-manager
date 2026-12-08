@@ -417,3 +417,25 @@
   pointer-events: none;
   opacity: 0.6;
 }
+/* "Neue Runde (n)" for the whole Gebiet, in the area header */
+.area-new-round-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin-left: auto;
+  margin-right: 0.5rem;
+  padding: 0.3rem 0.7rem;
+  border-radius: 20px;
+  border: 1px solid rgba(100, 108, 255, 0.4);
+  background: rgba(100, 108, 255, 0.1);
+  color: #8b93ff;
+  font-family: inherit;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.area-new-round-btn:hover {
+  background: rgba(100, 108, 255, 0.2);
+}
