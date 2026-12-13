@@ -32,7 +32,7 @@ interface WorkLog {
 interface WorkHoursProps {
   userId: string;
   userName?: string;
-  role?: "admin" | "mitarbeiter" | "gast" | null;
+  role?: "admin" | "mitarbeiter" | null;
 }
 
 interface Employee {
@@ -106,6 +106,11 @@ export default function WorkHours({ userId, userName, role }: WorkHoursProps) {
     message: "" 
   });
   const [selectedLogIds, setSelectedLogIds] = useState<Set<string>>(new Set());
+  // Other day/week/month or other employee: entries of the old view must not
+  // stay selected (the "X löschen" button would delete entries you cannot see)
+  useEffect(() => {
+    setSelectedLogIds(new Set());
+  }, [selectedDate, viewMode, selectedEmployeeId]);
   const [deleteMultipleConfirm, setDeleteMultipleConfirm] = useState(false);
   const [bgFilter, setBgFilter] = useState<BGFilterType>("all");
   const [entryMode, setEntryMode] = useState<EntryMode>(() =>
@@ -293,7 +298,6 @@ export default function WorkHours({ userId, userName, role }: WorkHoursProps) {
       const { data, error } = await supabase
         .from("users")
         .select("id, name")
-        .neq("role", "gast")
         .order("name");
       
       if (error) {

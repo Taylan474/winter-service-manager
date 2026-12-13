@@ -21,6 +21,9 @@ interface TeamCompletionModalProps {
   onClose: () => void;
   // userIds = all selected coworkers (incl. current user)
   onSuccess: (streetTimes: Map<string, { startTime: string; endTime: string }>, userIds: string[]) => void;
+  // Text of the close button. Default "Abbrechen" (nothing is saved).
+  // StreetRow uses "Ohne Arbeitszeit schließen": there the street is already "erledigt".
+  closeLabel?: string;
 }
 
 interface LastWorkInfo {
@@ -40,6 +43,7 @@ export default function TeamCompletionModal({
   preSelectedUsers = [],
   onClose,
   onSuccess,
+  closeLabel = "Abbrechen",
 }: TeamCompletionModalProps) {
   const [users, setUsers] = useState<{ id: string; name: string }[]>([]);
   // Initialize with pre-selected users (from auf_dem_weg) or the team remembered for today
@@ -589,7 +593,7 @@ export default function TeamCompletionModal({
 
         <div className="team-modal-footer">
           <button type="button" className="cancel-btn" onClick={onClose}>
-            Überspringen
+            {closeLabel}
           </button>
           <button
             type="button"

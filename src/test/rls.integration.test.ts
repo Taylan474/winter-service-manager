@@ -63,8 +63,8 @@ describeIntegration('RLS Policies - Integration Tests', () => {
       TEST_USERS.mitarbeiter.password
     );
     guestClient = await getAuthenticatedClient(
-      TEST_USERS.gast.email,
-      TEST_USERS.gast.password
+      TEST_USERS.outsider.email,
+      TEST_USERS.outsider.password
     );
 
     // Create test data using service client (bypasses RLS)
@@ -105,7 +105,7 @@ describeIntegration('RLS Policies - Integration Tests', () => {
   });
 
   describe('Cities Table RLS', () => {
-    it('all authenticated users can SELECT cities', async () => {
+    it('team members can SELECT cities, outsiders see nothing', async () => {
       const { data: adminData, error: adminError } = await adminClient
         .from('cities')
         .select('*')
@@ -127,7 +127,7 @@ describeIntegration('RLS Policies - Integration Tests', () => {
       
       expect(adminData?.length).toBe(1);
       expect(workerData?.length).toBe(1);
-      expect(guestData?.length).toBe(1);
+      expect(guestData?.length).toBe(0);
     });
 
     it('only admin can INSERT cities', async () => {
@@ -220,7 +220,7 @@ describeIntegration('RLS Policies - Integration Tests', () => {
   });
 
   describe('Daily Street Status RLS', () => {
-    it('all authenticated users can SELECT status', async () => {
+    it('outsiders cannot SELECT status', async () => {
       // First create a status
       await serviceClient.from('daily_street_status').insert({
         street_id: testStreetId,
@@ -228,12 +228,13 @@ describeIntegration('RLS Policies - Integration Tests', () => {
         status: 'open',
       });
 
-      const { error: guestError } = await guestClient
+      const { data: guestData, error: guestError } = await guestClient
         .from('daily_street_status')
         .select('*')
         .eq('street_id', testStreetId);
 
       expect(guestError).toBeNull();
+      expect(guestData?.length).toBe(0);
     });
 
     it('admin and mitarbeiter can UPDATE status', async () => {
@@ -264,14 +265,36 @@ describeIntegration('RLS Policies - Integration Tests', () => {
   });
 
   describe('Customers Table RLS', () => {
-    it('all authenticated users can SELECT customers', async () => {
+    it('only admin can SELECT customers', async () => {
       const { data, error } = await guestClient
         .from('customers')
         .select('*')
         .eq('id', testCustomerId);
-
       expect(error).toBeNull();
-      expect(data?.length).toBe(1);
+      expect(data?.length).toBe(0);
+
+      const { data: workerData } = await workerClient
+        .from('customers')
+        .select('*')
+        .eq('id', testCustomerId);
+      expect(workerData?.length).toBe(0);
+
+      const { data: adminData } = await adminClient
+        .from('customers')
+        .select('*')
+        .eq('id', testCustomerId);
+      expect(adminData?.length).toBe(1);
+    });
+
+    it('outsiders cannot write work logs for others via RPC', async () => {
+      const { error } = await guestClient.rpc('create_team_work_logs', {
+        p_street_id: testStreetId,
+        p_date: new Date().toISOString().split('T')[0],
+        p_start_time: '06:00',
+        p_end_time: '07:00',
+        p_user_ids: [],
+      });
+      expect(error).not.toBeNull();
     });
 
     it('only admin can INSERT customers', async () => {

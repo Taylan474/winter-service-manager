@@ -245,3 +245,27 @@ export async function startNewRounds(
   );
   return done.map((r) => r.street_id);
 }
+
+// Undo a "Neue Runde" that was started by mistake: back to the previous round
+// (e.g. "erledigt" with its times and team). Only works while the new round is
+// still "offen" (checked in the DB function, migration 006).
+// Returns the error message, or null on success.
+export async function undoNewRound(streetId: string, date: string): Promise<string | null> {
+  const { error } = await supabase.rpc("undo_new_round", { p_street_id: streetId, p_date: date });
+  return error ? error.message : null;
+}
+
+// Undo "Neue Runde" for many streets at once (whole Gebiet / city / selection).
+// Returns the ids that went back and the number that could not be undone.
+export async function undoNewRounds(
+  streetIds: string[],
+  date: string
+): Promise<{ undone: string[]; failed: number }> {
+  const results = await Promise.all(
+    streetIds.map(async (id) => ({ id, err: await undoNewRound(id, date) }))
+  );
+  return {
+    undone: results.filter((r) => !r.err).map((r) => r.id),
+    failed: results.filter((r) => r.err).length,
+  };
+}

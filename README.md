@@ -166,7 +166,17 @@ Apply migrations to your Supabase project:
 npm run db:migrate
 ```
 
-5. **Start the development server**
+5. **Deploy the user management Edge Function**
+
+Admins create, delete and reset employee logins through `supabase/functions/admin-users` (it uses the service-role key on the server). Public sign-up stays off.
+
+```bash
+supabase functions deploy admin-users
+```
+
+Then turn off "Allow new users to sign up" in Supabase → Authentication → Sign In / Providers.
+
+6. **Start the development server**
 
 ```bash
 npm run dev

@@ -1,973 +1,291 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import StreetRow from '../StreetRow'
 import { supabase } from '../../lib/supabase'
-import * as localeConfig from '../../lib/locale-config'
+import { StreetDayContext, DEFAULT_DAY_STATUS, type StreetDay, type DayStatus, type StatusEntry } from '../../lib/street-day'
+import { quickMarkDone, startNewRounds, undoNewRound } from '../../lib/street-status'
 
-// Mock supabase
+// StreetRow no longer loads anything itself: status, history and users come
+// from StreetDayContext (one request + one realtime channel per page).
+
 vi.mock('../../lib/supabase', () => ({
   supabase: {
-    auth: {
-      getUser: vi.fn(),
-    },
     from: vi.fn(),
     channel: vi.fn(),
     removeChannel: vi.fn(),
   },
 }))
 
-// Feature flags come from .env (VITE_ENABLE_BG_FILTER) - fix them for tests so CI (no .env) behaves the same
+vi.mock('../../lib/street-status', () => ({
+  quickMarkDone: vi.fn(async (ids: string[], _date: string, team: string[]) => new Map(ids.map((id) => [id, team]))),
+  startNewRounds: vi.fn(async (ids: string[]) => ids),
+  undoNewRound: vi.fn(async () => null),
+}))
+
+vi.mock('../../lib/notify', () => ({ notify: vi.fn() }))
+
 vi.mock('../../lib/company-config', async () => {
   const actual = await vi.importActual<typeof import('../../lib/company-config')>('../../lib/company-config')
   return { ...actual, FEATURE_FLAGS: { ...actual.FEATURE_FLAGS, enableBGFilter: true } }
 })
 
-// Mock locale-config
-vi.mock('../../lib/locale-config', async () => {
-  const actual = await vi.importActual('../../lib/locale-config')
-  return {
-    ...actual,
-    formatTimestamp: vi.fn((timestamp) => {
-      if (!timestamp) return null
-      // Return a mock formatted time
-      const date = new Date(timestamp)
-      return date.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit', hour12: false })
-    }),
-  }
-})
+// TeamCompletionModal loads users etc. - not needed here
+vi.mock('../TeamCompletionModal', () => ({
+  default: (props: { closeLabel?: string; onClose: () => void }) => (
+    <div data-testid="team-modal">
+      <button onClick={props.onClose}>{props.closeLabel}</button>
+    </div>
+  ),
+}))
 
-// Helper to create chainable mock for supabase queries
-const createChainableMock = (resolvedData: unknown = null, resolvedError: unknown = null) => {
+const createChainableMock = () => {
   const mock: Record<string, unknown> = {}
-  const methods = ['select', 'insert', 'update', 'delete', 'eq', 'neq', 'order', 'single', 'upsert']
-  
-  methods.forEach(method => {
-    mock[method] = vi.fn().mockReturnValue(mock)
+  ;['select', 'insert', 'update', 'delete', 'eq', 'upsert'].forEach((m) => {
+    mock[m] = vi.fn().mockReturnValue(mock)
   })
-  
-  // Make it thenable
-  mock.then = vi.fn((resolve) => resolve({ data: resolvedData, error: resolvedError }))
-  
+  mock.then = vi.fn((resolve: (v: unknown) => unknown) => resolve({ data: null, error: null }))
   return mock
 }
 
-// Helper to create mock channel
-const createMockChannel = () => {
-  const handlers: Record<string, (payload: unknown) => void> = {}
-  const channel = {
-    on: vi.fn((event: string, opts: unknown, callback: (payload: unknown) => void) => {
-      // Store callback for later triggering
-      const table = (opts as { table?: string })?.table ?? event
-      handlers[table] = callback
-      return channel
-    }),
-    subscribe: vi.fn((callback?: (status: string, err?: Error) => void) => {
-      if (callback) callback('SUBSCRIBED')
-      return channel
-    }),
-    _handlers: handlers,
-    _triggerEvent: (table: string, payload: unknown) => {
-      if (handlers[table]) handlers[table](payload)
-    },
+const street = { id: 'street-1', name: 'Hauptstraße', isBG: false }
+const today = new Date().toISOString().split('T')[0]
+
+function renderRow(
+  opts: {
+    status?: Partial<DayStatus> | null
+    history?: StatusEntry[]
+    loaded?: boolean
+    role?: 'admin' | 'mitarbeiter' | null
+    streetOverride?: typeof street
+    disabled?: boolean
+  } = {}
+) {
+  const patchStatus = vi.fn()
+  const statuses = new Map<string, DayStatus>()
+  if (opts.status !== null) statuses.set(street.id, { ...DEFAULT_DAY_STATUS, ...(opts.status ?? {}) })
+  const value: StreetDay = {
+    dateString: today,
+    currentUserId: 'me',
+    users: [
+      { id: 'me', name: 'Max Mustermann' },
+      { id: 'u2', name: 'Anna Schmidt' },
+    ],
+    statuses,
+    history: new Map(opts.history ? [[street.id, opts.history]] : []),
+    loaded: opts.loaded ?? true,
+    patchStatus,
+    refresh: vi.fn(async () => {}),
   }
-  return channel
+  const utils = render(
+    <StreetDayContext.Provider value={value}>
+      <StreetRow street={opts.streetOverride ?? street} role={opts.role === undefined ? 'mitarbeiter' : opts.role} disabled={opts.disabled} />
+    </StreetDayContext.Provider>
+  )
+  return { ...utils, patchStatus }
 }
 
-describe('StreetRow Component', () => {
-  const mockStreet = {
-    id: 'street-123',
-    name: 'Hauptstraße',
-    isBG: false,
-  }
-
-  const mockStreetWithBG = {
-    id: 'street-456',
-    name: 'Nebengasse',
-    isBG: true,
-  }
-
-  const mockUsers = [
-    { id: 'user-1', name: 'Max Mustermann' },
-    { id: 'user-2', name: 'Anna Schmidt' },
-  ]
-
-  const mockDailyStatus = {
-    street_id: 'street-123',
-    date: new Date().toISOString().split('T')[0],
-    status: 'offen',
-    assigned_users: [],
-    started_at: null,
-    finished_at: null,
-    current_round: 1,
-    total_rounds: 1,
-  }
-
-  const mockStatusHistory: {
-    id: string;
-    street_id: string;
-    date: string;
-    round_number: number;
-    status: string;
-    started_at: string;
-    finished_at: string;
-    assigned_users: string[];
-  }[] = []
-
-  let mockChannel: ReturnType<typeof createMockChannel>
-
+describe('StreetRow', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    mockChannel = createMockChannel()
-
-    // Setup default mocks
-    vi.mocked(supabase.auth.getUser).mockResolvedValue({
-      data: { user: { id: 'current-user-id' } },
-      error: null,
-    } as never)
-
-    vi.mocked(supabase.channel).mockReturnValue(mockChannel as never)
-    vi.mocked(supabase.removeChannel).mockReturnValue(undefined as never)
-
-    // Setup from() mock to handle different tables
-    vi.mocked(supabase.from).mockImplementation((table: string) => {
-      if (table === 'users') {
-        return createChainableMock(mockUsers) as never
-      }
-      if (table === 'daily_street_status') {
-        return createChainableMock(mockDailyStatus) as never
-      }
-      if (table === 'street_status_entries') {
-        return createChainableMock(mockStatusHistory) as never
-      }
-      return createChainableMock(null) as never
-    })
+    vi.mocked(supabase.from).mockImplementation(() => createChainableMock() as never)
   })
 
-  afterEach(() => {
-    vi.restoreAllMocks()
+  it('does not load data or open a realtime channel itself', () => {
+    renderRow()
+    expect(supabase.from).not.toHaveBeenCalled()
+    expect(supabase.channel).not.toHaveBeenCalled()
   })
 
-  describe('Initial Rendering', () => {
-    it('shows street name', async () => {
-      render(<StreetRow street={mockStreet} role="admin" selectedDate={new Date()} />)
-      
-      await waitFor(() => {
-        expect(screen.getByText('Hauptstraße')).toBeInTheDocument()
-      })
-    })
-
-    it('shows loading state then status', async () => {
-      // Make the status fetch take time
-      vi.mocked(supabase.from).mockImplementation((table: string) => {
-        if (table === 'daily_street_status') {
-          const mock = createChainableMock(null)
-          mock.then = vi.fn((resolve) => {
-            setTimeout(() => resolve({ data: mockDailyStatus, error: null }), 100)
-            return new Promise(r => setTimeout(() => r({ data: mockDailyStatus, error: null }), 100))
-          })
-          return mock as never
-        }
-        if (table === 'users') {
-          return createChainableMock(mockUsers) as never
-        }
-        if (table === 'street_status_entries') {
-          return createChainableMock([]) as never
-        }
-        return createChainableMock(null) as never
-      })
-
-      render(<StreetRow street={mockStreet} role="admin" selectedDate={new Date()} />)
-      
-      // Should show loading initially
-      expect(screen.getByText('Lädt...')).toBeInTheDocument()
-      
-      // Wait for status to load
-      await waitFor(() => {
-        expect(screen.queryByText('Lädt...')).not.toBeInTheDocument()
-      }, { timeout: 2000 })
-    })
+  it('shows street name and loading state until the page data is loaded', () => {
+    renderRow({ loaded: false })
+    expect(screen.getByText('Hauptstraße')).toBeInTheDocument()
+    expect(screen.getByText('Lädt...')).toBeInTheDocument()
   })
 
-  describe('BG Badge', () => {
-    it('shows BG badge when street.isBG is true', async () => {
-      render(<StreetRow street={mockStreetWithBG} role="admin" selectedDate={new Date()} />)
-      
-      await waitFor(() => {
-        expect(screen.getByText('BG')).toBeInTheDocument()
-        expect(screen.getByText('BG')).toHaveClass('bg-badge')
-      })
-    })
-
-    it('does not show BG badge when street.isBG is false', async () => {
-      render(<StreetRow street={mockStreet} role="admin" selectedDate={new Date()} />)
-      
-      await waitFor(() => {
-        expect(screen.getByText('Hauptstraße')).toBeInTheDocument()
-      })
-      
-      expect(screen.queryByText('BG')).not.toBeInTheDocument()
-    })
+  it('treats a street without status row as "offen" (no insert on view)', () => {
+    renderRow({ status: null })
+    expect(screen.getByRole('combobox')).toHaveValue('offen')
+    expect(supabase.from).not.toHaveBeenCalled()
   })
 
-  describe('Status Selection', () => {
-    it('changing status triggers saveStreetStatus', async () => {
-      const user = userEvent.setup()
-      
-      render(<StreetRow street={mockStreet} role="admin" selectedDate={new Date()} />)
-      
-      await waitFor(() => {
-        expect(screen.queryByText('Lädt...')).not.toBeInTheDocument()
-      })
-
-      const statusSelect = screen.getByRole('combobox')
-      await user.selectOptions(statusSelect, 'auf_dem_weg')
-      
-      await waitFor(() => {
-        // Should have called from() for daily_street_status to upsert
-        expect(supabase.from).toHaveBeenCalledWith('daily_street_status')
-      })
-    })
-
-    it('displays all status options', async () => {
-      render(<StreetRow street={mockStreet} role="admin" selectedDate={new Date()} />)
-      
-      await waitFor(() => {
-        expect(screen.queryByText('Lädt...')).not.toBeInTheDocument()
-      })
-
-      const statusSelect = screen.getByRole('combobox')
-      const options = within(statusSelect).getAllByRole('option')
-      
-      expect(options).toHaveLength(3)
-      expect(options[0]).toHaveTextContent('Offen')
-      expect(options[1]).toHaveTextContent('Auf dem Weg')
-      expect(options[2]).toHaveTextContent('Erledigt')
-    })
+  it('shows BG badge only for BG streets', () => {
+    const { unmount } = renderRow({ streetOverride: { ...street, isBG: true } })
+    expect(screen.getByText('BG')).toBeInTheDocument()
+    unmount()
+    renderRow()
+    expect(screen.queryByText('BG')).not.toBeInTheDocument()
   })
 
-  describe('Round Badge', () => {
-    it('shows "Runde X" when currentRound > 1', async () => {
-      const statusWithRound2 = { ...mockDailyStatus, current_round: 2 }
-      
-      vi.mocked(supabase.from).mockImplementation((table: string) => {
-        if (table === 'daily_street_status') {
-          return createChainableMock(statusWithRound2) as never
-        }
-        if (table === 'users') {
-          return createChainableMock(mockUsers) as never
-        }
-        if (table === 'street_status_entries') {
-          return createChainableMock([]) as never
-        }
-        return createChainableMock(null) as never
-      })
-
-      render(<StreetRow street={mockStreet} role="admin" selectedDate={new Date()} />)
-      
-      await waitFor(() => {
-        expect(screen.getByText('Runde 2')).toBeInTheDocument()
-      })
-    })
-
-    it('does not show round badge when currentRound is 1', async () => {
-      render(<StreetRow street={mockStreet} role="admin" selectedDate={new Date()} />)
-      
-      await waitFor(() => {
-        expect(screen.getByText('Hauptstraße')).toBeInTheDocument()
-      })
-      
-      expect(screen.queryByText(/Runde/)).not.toBeInTheDocument()
-    })
+  it('labels the done option "Erledigt + Zeit" while not done, "Erledigt" when done', () => {
+    const { unmount } = renderRow()
+    expect(screen.getByRole('option', { name: 'Erledigt + Zeit' })).toBeInTheDocument()
+    unmount()
+    renderRow({ status: { status: 'erledigt' } })
+    expect(screen.getByRole('option', { name: 'Erledigt' })).toBeInTheDocument()
   })
 
-  describe('New Round Button', () => {
-    it('only shows when status is "erledigt" and role is not "gast"', async () => {
-      const completedStatus = { ...mockDailyStatus, status: 'erledigt' }
-      
-      vi.mocked(supabase.from).mockImplementation((table: string) => {
-        if (table === 'daily_street_status') {
-          return createChainableMock(completedStatus) as never
-        }
-        if (table === 'users') {
-          return createChainableMock(mockUsers) as never
-        }
-        if (table === 'street_status_entries') {
-          return createChainableMock([]) as never
-        }
-        return createChainableMock(null) as never
-      })
-
-      render(<StreetRow street={mockStreet} role="admin" selectedDate={new Date()} />)
-      
-      await waitFor(() => {
-        expect(screen.getByRole('button', { name: /Neue Runde/i })).toBeInTheDocument()
-      })
-    })
-
-    it('does not show when role is "gast"', async () => {
-      const completedStatus = { ...mockDailyStatus, status: 'erledigt' }
-      
-      vi.mocked(supabase.from).mockImplementation((table: string) => {
-        if (table === 'daily_street_status') {
-          return createChainableMock(completedStatus) as never
-        }
-        if (table === 'users') {
-          return createChainableMock(mockUsers) as never
-        }
-        if (table === 'street_status_entries') {
-          return createChainableMock([]) as never
-        }
-        return createChainableMock(null) as never
-      })
-
-      render(<StreetRow street={mockStreet} role="gast" selectedDate={new Date()} />)
-      
-      await waitFor(() => {
-        expect(screen.queryByText('Lädt...')).not.toBeInTheDocument()
-      })
-      
-      expect(screen.queryByRole('button', { name: /Neue Runde/i })).not.toBeInTheDocument()
-    })
-
-    it('does not show when status is not "erledigt"', async () => {
-      render(<StreetRow street={mockStreet} role="admin" selectedDate={new Date()} />)
-      
-      await waitFor(() => {
-        expect(screen.queryByText('Lädt...')).not.toBeInTheDocument()
-      })
-      
-      expect(screen.queryByRole('button', { name: /Neue Runde/i })).not.toBeInTheDocument()
-    })
-
-    it('clicking increments round and resets status', async () => {
-      const user = userEvent.setup()
-      const completedStatus = { ...mockDailyStatus, status: 'erledigt' }
-      
-      vi.mocked(supabase.from).mockImplementation((table: string) => {
-        if (table === 'daily_street_status') {
-          return createChainableMock(completedStatus) as never
-        }
-        if (table === 'users') {
-          return createChainableMock(mockUsers) as never
-        }
-        if (table === 'street_status_entries') {
-          return createChainableMock([]) as never
-        }
-        return createChainableMock(null) as never
-      })
-
-      render(<StreetRow street={mockStreet} role="admin" selectedDate={new Date()} />)
-      
-      await waitFor(() => {
-        expect(screen.getByRole('button', { name: /Neue Runde/i })).toBeInTheDocument()
-      })
-
-      const newRoundBtn = screen.getByRole('button', { name: /Neue Runde/i })
-      await user.click(newRoundBtn)
-      
-      // Should call insert for street_status_entries
-      await waitFor(() => {
-        expect(supabase.from).toHaveBeenCalledWith('street_status_entries')
-      })
-    })
+  it('shows "Runde X" badge only after round 1', () => {
+    const { unmount } = renderRow({ status: { current_round: 3 } })
+    expect(screen.getByText('Runde 3')).toBeInTheDocument()
+    unmount()
+    renderRow()
+    expect(screen.queryByText(/^Runde \d/)).not.toBeInTheDocument()
   })
 
-  describe('User Assignment', () => {
-    it('shows user assignment section when status is "auf_dem_weg"', async () => {
-      const inProgressStatus = { ...mockDailyStatus, status: 'auf_dem_weg' }
-      
-      vi.mocked(supabase.from).mockImplementation((table: string) => {
-        if (table === 'daily_street_status') {
-          return createChainableMock(inProgressStatus) as never
-        }
-        if (table === 'users') {
-          return createChainableMock(mockUsers) as never
-        }
-        if (table === 'street_status_entries') {
-          return createChainableMock([]) as never
-        }
-        return createChainableMock(null) as never
-      })
-
-      render(<StreetRow street={mockStreet} role="admin" selectedDate={new Date()} />)
-      
-      await waitFor(() => {
-        expect(screen.getByText('Mitarbeiter zuweisen:')).toBeInTheDocument()
-      })
-      
-      // Should show user names
-      expect(screen.getByText('Max Mustermann')).toBeInTheDocument()
-      expect(screen.getByText('Anna Schmidt')).toBeInTheDocument()
-    })
-
-    it('toggling user updates assigned users', async () => {
-      const user = userEvent.setup()
-      const inProgressStatus = { ...mockDailyStatus, status: 'auf_dem_weg' }
-      
-      vi.mocked(supabase.from).mockImplementation((table: string) => {
-        if (table === 'daily_street_status') {
-          return createChainableMock(inProgressStatus) as never
-        }
-        if (table === 'users') {
-          return createChainableMock(mockUsers) as never
-        }
-        if (table === 'street_status_entries') {
-          return createChainableMock([]) as never
-        }
-        return createChainableMock(null) as never
-      })
-
-      render(<StreetRow street={mockStreet} role="admin" selectedDate={new Date()} />)
-      
-      await waitFor(() => {
-        expect(screen.getByText('Max Mustermann')).toBeInTheDocument()
-      })
-
-      // Find and click the checkbox for Max Mustermann
-      const checkboxes = screen.getAllByRole('checkbox')
-      await user.click(checkboxes[0])
-      
-      // Should trigger save
-      await waitFor(() => {
-        expect(supabase.from).toHaveBeenCalledWith('daily_street_status')
-      })
-    })
-
-    it('does not show user assignment section when status is not "auf_dem_weg"', async () => {
-      render(<StreetRow street={mockStreet} role="admin" selectedDate={new Date()} />)
-      
-      await waitFor(() => {
-        expect(screen.queryByText('Lädt...')).not.toBeInTheDocument()
-      })
-      
-      expect(screen.queryByText('Mitarbeiter zuweisen:')).not.toBeInTheDocument()
-    })
+  it('applies the status class to the select', () => {
+    renderRow({ status: { status: 'auf_dem_weg' } })
+    expect(screen.getByRole('combobox')).toHaveClass('status-auf_dem_weg')
   })
 
-  describe('Time Display', () => {
-    it('shows start time when available', async () => {
-      const statusWithStartTime = { 
-        ...mockDailyStatus, 
-        status: 'auf_dem_weg',
-        started_at: '2026-01-31T08:30:00Z' 
-      }
-      
-      vi.mocked(supabase.from).mockImplementation((table: string) => {
-        if (table === 'daily_street_status') {
-          return createChainableMock(statusWithStartTime) as never
-        }
-        if (table === 'users') {
-          return createChainableMock(mockUsers) as never
-        }
-        if (table === 'street_status_entries') {
-          return createChainableMock([]) as never
-        }
-        return createChainableMock(null) as never
-      })
+  it('choosing "Auf dem Weg" saves the status and updates locally', async () => {
+    const user = userEvent.setup()
+    const { patchStatus } = renderRow()
+    await user.selectOptions(screen.getByRole('combobox'), 'auf_dem_weg')
+    expect(patchStatus).toHaveBeenCalledWith('street-1', expect.objectContaining({ status: 'auf_dem_weg' }))
+    await waitFor(() => expect(supabase.from).toHaveBeenCalledWith('daily_street_status'))
+    expect(supabase.from).toHaveBeenCalledWith('street_status_entries')
+  })
 
-      render(<StreetRow street={mockStreet} role="admin" selectedDate={new Date()} />)
-      
-      await waitFor(() => {
-        expect(screen.getByText(/Start:/)).toBeInTheDocument()
-      })
+  it('choosing "Erledigt + Zeit" opens the time popup with "Ohne Arbeitszeit schließen"', async () => {
+    const user = userEvent.setup()
+    renderRow()
+    await user.selectOptions(screen.getByRole('combobox'), 'erledigt')
+    expect(screen.getByTestId('team-modal')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Ohne Arbeitszeit schließen' })).toBeInTheDocument()
+  })
+
+  it('going back to "offen" asks first and only then deletes work time', async () => {
+    const user = userEvent.setup()
+    renderRow({ status: { status: 'erledigt' } })
+    await user.selectOptions(screen.getByRole('combobox'), 'offen')
+
+    expect(screen.getByText('Wieder auf offen setzen?')).toBeInTheDocument()
+    expect(supabase.from).not.toHaveBeenCalled()
+
+    await user.click(screen.getByRole('button', { name: 'Auf offen setzen' }))
+    await waitFor(() => expect(supabase.from).toHaveBeenCalledWith('work_logs'))
+  })
+
+  it('cancelling the "offen" question changes nothing', async () => {
+    const user = userEvent.setup()
+    const { patchStatus } = renderRow({ status: { status: 'erledigt' } })
+    await user.selectOptions(screen.getByRole('combobox'), 'offen')
+    await user.click(screen.getByRole('button', { name: 'Abbrechen' }))
+    expect(patchStatus).not.toHaveBeenCalled()
+    expect(supabase.from).not.toHaveBeenCalled()
+  })
+
+  it('"Erledigt (ohne Zeit)" marks done in one tap with the remembered team', async () => {
+    const user = userEvent.setup()
+    const { patchStatus } = renderRow()
+    await user.click(screen.getByRole('button', { name: 'Erledigt ohne Zeit' }))
+    expect(quickMarkDone).toHaveBeenCalledWith(['street-1'], today, ['me'], 'me')
+    await waitFor(() =>
+      expect(patchStatus).toHaveBeenCalledWith('street-1', expect.objectContaining({ status: 'erledigt' }))
+    )
+  })
+
+  it('"Neue Runde" is only shown for done streets and asks before starting', async () => {
+    const user = userEvent.setup()
+    const { unmount } = renderRow()
+    expect(screen.queryByRole('button', { name: /Neue Runde/ })).not.toBeInTheDocument()
+    unmount()
+
+    const { patchStatus } = renderRow({ status: { status: 'erledigt', current_round: 1 } })
+    await user.click(screen.getByRole('button', { name: /Neue Runde/ }))
+    expect(screen.getByText('Neue Runde starten?')).toBeInTheDocument()
+    expect(startNewRounds).not.toHaveBeenCalled()
+
+    await user.click(screen.getAllByRole('button', { name: 'Neue Runde' }).at(-1)!)
+    expect(startNewRounds).toHaveBeenCalledWith(['street-1'], today, 'me')
+    await waitFor(() =>
+      expect(patchStatus).toHaveBeenCalledWith('street-1', expect.objectContaining({ status: 'offen', current_round: 2 }))
+    )
+  })
+
+  it('"Runde zurücknehmen" undoes an accidental new round back to the previous round', async () => {
+    const user = userEvent.setup()
+    const { unmount } = renderRow({ status: { status: 'offen', current_round: 1 } })
+    expect(screen.queryByRole('button', { name: /Runde zurücknehmen/ })).not.toBeInTheDocument()
+    unmount()
+
+    const { patchStatus } = renderRow({
+      status: { status: 'offen', current_round: 2 },
+      history: [
+        { id: 'e1', street_id: 'street-1', round_number: 1, status: 'erledigt', started_at: '2025-01-15T08:00:00Z', finished_at: '2025-01-15T09:00:00Z', assigned_users: ['u2'] },
+        { id: 'e2', street_id: 'street-1', round_number: 2, status: 'offen', started_at: null, finished_at: null, assigned_users: [] },
+      ],
     })
+    await user.click(screen.getByRole('button', { name: /Runde zurücknehmen/ }))
+    expect(screen.getByText('Neue Runde rückgängig machen?')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Rückgängig machen' }))
 
-    it('shows finish time when available', async () => {
-      const statusWithTimes = { 
-        ...mockDailyStatus, 
+    expect(undoNewRound).toHaveBeenCalledWith('street-1', today)
+    await waitFor(() =>
+      expect(patchStatus).toHaveBeenCalledWith('street-1', expect.objectContaining({
+        status: 'erledigt', current_round: 1, assigned_users: ['u2'], finished_at: '2025-01-15T09:00:00Z',
+      }))
+    )
+  })
+
+  it('no undo button once the new round is being worked on', () => {
+    renderRow({ status: { status: 'auf_dem_weg', current_round: 2 } })
+    expect(screen.queryByRole('button', { name: /Runde zurücknehmen/ })).not.toBeInTheDocument()
+  })
+
+  it('shows team assignment only while "auf dem Weg" and saves toggles', async () => {
+    const user = userEvent.setup()
+    const { unmount } = renderRow()
+    expect(screen.queryByText('Mitarbeiter zuweisen:')).not.toBeInTheDocument()
+    unmount()
+
+    const { patchStatus } = renderRow({ status: { status: 'auf_dem_weg', assigned_users: ['me'] } })
+    expect(screen.getByText('Mitarbeiter zuweisen:')).toBeInTheDocument()
+    expect(screen.getByText('1 von 2 ausgewählt')).toBeInTheDocument()
+    await user.click(screen.getByLabelText('Anna Schmidt'))
+    expect(patchStatus).toHaveBeenCalledWith('street-1', { assigned_users: ['me', 'u2'] })
+  })
+
+  it('shows times, duration and assigned names', () => {
+    renderRow({
+      status: {
         status: 'erledigt',
-        started_at: '2026-01-31T08:30:00Z',
-        finished_at: '2026-01-31T09:45:00Z'
-      }
-      
-      vi.mocked(supabase.from).mockImplementation((table: string) => {
-        if (table === 'daily_street_status') {
-          return createChainableMock(statusWithTimes) as never
-        }
-        if (table === 'users') {
-          return createChainableMock(mockUsers) as never
-        }
-        if (table === 'street_status_entries') {
-          return createChainableMock([]) as never
-        }
-        return createChainableMock(null) as never
-      })
-
-      render(<StreetRow street={mockStreet} role="admin" selectedDate={new Date()} />)
-      
-      await waitFor(() => {
-        expect(screen.getByText(/Fertig:/)).toBeInTheDocument()
-      })
+        started_at: '2025-01-15T08:00:00Z',
+        finished_at: '2025-01-15T09:30:00Z',
+        assigned_users: ['me', 'u2'],
+      },
     })
+    expect(screen.getByText(/Start:/)).toBeInTheDocument()
+    expect(screen.getByText(/Fertig:/)).toBeInTheDocument()
+    expect(screen.getByText(/1h 30min/)).toBeInTheDocument()
+    expect(screen.getByText(/Max Mustermann, Anna Schmidt/)).toBeInTheDocument()
   })
 
-  describe('Duration Calculation', () => {
-    it('correctly calculates time difference', async () => {
-      const statusWithTimes = { 
-        ...mockDailyStatus, 
-        status: 'erledigt',
-        started_at: '2026-01-31T08:00:00Z',
-        finished_at: '2026-01-31T09:30:00Z'
-      }
-      
-      vi.mocked(supabase.from).mockImplementation((table: string) => {
-        if (table === 'daily_street_status') {
-          return createChainableMock(statusWithTimes) as never
-        }
-        if (table === 'users') {
-          return createChainableMock(mockUsers) as never
-        }
-        if (table === 'street_status_entries') {
-          return createChainableMock([]) as never
-        }
-        return createChainableMock(null) as never
-      })
-
-      render(<StreetRow street={mockStreet} role="admin" selectedDate={new Date()} />)
-      
-      await waitFor(() => {
-        // 08:00 to 09:30 = 1h 30min
-        expect(screen.getByText(/Dauer:/)).toBeInTheDocument()
-        expect(screen.getByText(/1h 30min/)).toBeInTheDocument()
-      })
-    })
-
-    it('handles times without timezone suffix', async () => {
-      const statusWithTimes = { 
-        ...mockDailyStatus, 
-        status: 'erledigt',
-        started_at: '2026-01-31T10:00:00',
-        finished_at: '2026-01-31T10:45:00'
-      }
-      
-      vi.mocked(supabase.from).mockImplementation((table: string) => {
-        if (table === 'daily_street_status') {
-          return createChainableMock(statusWithTimes) as never
-        }
-        if (table === 'users') {
-          return createChainableMock(mockUsers) as never
-        }
-        if (table === 'street_status_entries') {
-          return createChainableMock([]) as never
-        }
-        return createChainableMock(null) as never
-      })
-
-      render(<StreetRow street={mockStreet} role="admin" selectedDate={new Date()} />)
-      
-      await waitFor(() => {
-        // 45 minutes
-        expect(screen.getByText(/Dauer:/)).toBeInTheDocument()
-        expect(screen.getByText(/0h 45min/)).toBeInTheDocument()
-      })
-    })
+  it('handles midnight crossover in duration', () => {
+    renderRow({ status: { status: 'erledigt', started_at: '2025-01-15T23:55:00Z', finished_at: '2025-01-16T00:25:00Z' } })
+    expect(screen.getByText(/0h 30min/)).toBeInTheDocument()
   })
 
-  describe('Role Restrictions', () => {
-    it('guest cannot change status', async () => {
-      const alertMock = vi.spyOn(window, 'alert').mockImplementation(() => {})
-      
-      render(<StreetRow street={mockStreet} role="gast" selectedDate={new Date()} />)
-      
-      await waitFor(() => {
-        expect(screen.queryByText('Lädt...')).not.toBeInTheDocument()
-      })
-
-      const statusSelect = screen.getByRole('combobox')
-      expect(statusSelect).toBeDisabled()
-      expect(statusSelect).toHaveClass('disabled')
-      
-      alertMock.mockRestore()
+  it('shows completed rounds in the history', async () => {
+    const user = userEvent.setup()
+    renderRow({
+      history: [
+        { id: 'e1', street_id: 'street-1', round_number: 1, status: 'erledigt', started_at: '2025-01-15T08:00:00Z', finished_at: '2025-01-15T09:00:00Z', assigned_users: ['u2'] },
+        { id: 'e2', street_id: 'street-1', round_number: 2, status: 'offen', started_at: null, finished_at: null, assigned_users: [] },
+      ],
     })
-
-    it('guest cannot assign users', async () => {
-      const inProgressStatus = { ...mockDailyStatus, status: 'auf_dem_weg' }
-      
-      vi.mocked(supabase.from).mockImplementation((table: string) => {
-        if (table === 'daily_street_status') {
-          return createChainableMock(inProgressStatus) as never
-        }
-        if (table === 'users') {
-          return createChainableMock(mockUsers) as never
-        }
-        if (table === 'street_status_entries') {
-          return createChainableMock([]) as never
-        }
-        return createChainableMock(null) as never
-      })
-
-      render(<StreetRow street={mockStreet} role="gast" selectedDate={new Date()} />)
-      
-      await waitFor(() => {
-        expect(screen.getByText('Mitarbeiter zuweisen:')).toBeInTheDocument()
-      })
-
-      const checkboxes = screen.getAllByRole('checkbox')
-      checkboxes.forEach(checkbox => {
-        expect(checkbox).toBeDisabled()
-      })
-    })
-
-    it('admin can change status', async () => {
-      render(<StreetRow street={mockStreet} role="admin" selectedDate={new Date()} />)
-      
-      await waitFor(() => {
-        expect(screen.queryByText('Lädt...')).not.toBeInTheDocument()
-      })
-
-      const statusSelect = screen.getByRole('combobox')
-      expect(statusSelect).not.toBeDisabled()
-    })
-
-    it('mitarbeiter can change status', async () => {
-      render(<StreetRow street={mockStreet} role="mitarbeiter" selectedDate={new Date()} />)
-      
-      await waitFor(() => {
-        expect(screen.queryByText('Lädt...')).not.toBeInTheDocument()
-      })
-
-      const statusSelect = screen.getByRole('combobox')
-      expect(statusSelect).not.toBeDisabled()
-    })
+    await user.click(screen.getByText(/1 abgeschlossene Runde/))
+    expect(screen.getByText('Runde 1')).toBeInTheDocument()
+    expect(screen.getByText(/Anna Schmidt/)).toBeInTheDocument()
   })
 
-  describe('History', () => {
-    it('shows completed rounds in history', async () => {
-      const user = userEvent.setup()
-      const historyData = [
-        {
-          id: 'entry-1',
-          street_id: 'street-123',
-          date: new Date().toISOString().split('T')[0],
-          round_number: 1,
-          status: 'erledigt',
-          started_at: '2026-01-31T06:00:00Z',
-          finished_at: '2026-01-31T07:00:00Z',
-          assigned_users: ['user-1'],
-        },
-      ]
-      
-      vi.mocked(supabase.from).mockImplementation((table: string) => {
-        if (table === 'daily_street_status') {
-          return createChainableMock(mockDailyStatus) as never
-        }
-        if (table === 'users') {
-          return createChainableMock(mockUsers) as never
-        }
-        if (table === 'street_status_entries') {
-          return createChainableMock(historyData) as never
-        }
-        return createChainableMock(null) as never
-      })
-
-      render(<StreetRow street={mockStreet} role="admin" selectedDate={new Date()} />)
-      
-      await waitFor(() => {
-        expect(screen.getByText(/abgeschlossene Runde/)).toBeInTheDocument()
-      })
-
-      // Click to expand history
-      const historyButton = screen.getByText(/abgeschlossene Runde/)
-      await user.click(historyButton)
-      
-      await waitFor(() => {
-        expect(screen.getByText('Runde 1')).toBeInTheDocument()
-      })
-    })
-
-    it('does not show history button when no completed rounds', async () => {
-      vi.mocked(supabase.from).mockImplementation((table: string) => {
-        if (table === 'daily_street_status') {
-          return createChainableMock(mockDailyStatus) as never
-        }
-        if (table === 'users') {
-          return createChainableMock(mockUsers) as never
-        }
-        if (table === 'street_status_entries') {
-          return createChainableMock([]) as never
-        }
-        return createChainableMock(null) as never
-      })
-
-      render(<StreetRow street={mockStreet} role="admin" selectedDate={new Date()} />)
-      
-      await waitFor(() => {
-        expect(screen.queryByText('Lädt...')).not.toBeInTheDocument()
-      })
-      
-      expect(screen.queryByText(/abgeschlossene Runde/)).not.toBeInTheDocument()
-    })
-  })
-
-  describe('Realtime Subscription', () => {
-    it('sets up channel with correct filters', async () => {
-      const dateString = new Date().toISOString().split('T')[0]
-      
-      render(<StreetRow street={mockStreet} role="admin" selectedDate={new Date()} />)
-      
-      await waitFor(() => {
-        expect(supabase.channel).toHaveBeenCalled()
-      })
-
-      // Verify channel was created with correct name pattern
-      const channelCall = vi.mocked(supabase.channel).mock.calls[0]
-      expect(channelCall[0]).toContain('street-status-')
-      expect(channelCall[0]).toContain(mockStreet.id)
-      expect(channelCall[0]).toContain(dateString)
-
-      // Verify .on() was called for postgres_changes
-      expect(mockChannel.on).toHaveBeenCalled()
-      
-      // Check that filters include the street_id
-      const onCalls = mockChannel.on.mock.calls
-      const dailyStatusCall = onCalls.find((call: unknown[]) => {
-        const opts = call[1] as { table?: string }
-        return opts?.table === 'daily_street_status'
-      })
-      expect(dailyStatusCall).toBeDefined()
-      expect((dailyStatusCall![1] as { filter?: string }).filter).toContain(`street_id=eq.${mockStreet.id}`)
-    })
-
-    it('subscribes to both daily_street_status and street_status_entries tables', async () => {
-      render(<StreetRow street={mockStreet} role="admin" selectedDate={new Date()} />)
-      
-      await waitFor(() => {
-        expect(supabase.channel).toHaveBeenCalled()
-      })
-
-      const onCalls = mockChannel.on.mock.calls
-      
-      // Should have subscriptions for both tables
-      const dailyStatusSubscription = onCalls.find((call: unknown[]) => {
-        const opts = call[1] as { table?: string }
-        return opts?.table === 'daily_street_status'
-      })
-      const entriesSubscription = onCalls.find((call: unknown[]) => {
-        const opts = call[1] as { table?: string }
-        return opts?.table === 'street_status_entries'
-      })
-      
-      expect(dailyStatusSubscription).toBeDefined()
-      expect(entriesSubscription).toBeDefined()
-    })
-
-    it('cleans up channel on unmount', async () => {
-      const { unmount } = render(<StreetRow street={mockStreet} role="admin" selectedDate={new Date()} />)
-      
-      await waitFor(() => {
-        expect(supabase.channel).toHaveBeenCalled()
-      })
-
-      unmount()
-      
-      expect(supabase.removeChannel).toHaveBeenCalledWith(mockChannel)
-    })
-
-    it('creates new channel when street or date changes', async () => {
-      const { rerender } = render(
-        <StreetRow street={mockStreet} role="admin" selectedDate={new Date('2026-01-31')} />
-      )
-      
-      await waitFor(() => {
-        expect(supabase.channel).toHaveBeenCalled()
-      })
-
-      const initialCallCount = vi.mocked(supabase.channel).mock.calls.length
-
-      // Change the date
-      rerender(
-        <StreetRow street={mockStreet} role="admin" selectedDate={new Date('2026-02-01')} />
-      )
-      
-      await waitFor(() => {
-        expect(vi.mocked(supabase.channel).mock.calls.length).toBeGreaterThan(initialCallCount)
-      })
-
-      // Should remove the old channel
-      expect(supabase.removeChannel).toHaveBeenCalled()
-    })
-  })
-
-  describe('formatTimestamp', () => {
-    it('uses locale-config for timezone handling', async () => {
-      const statusWithTimes = { 
-        ...mockDailyStatus, 
-        status: 'auf_dem_weg',
-        started_at: '2026-01-31T08:30:00Z',
-      }
-      
-      vi.mocked(supabase.from).mockImplementation((table: string) => {
-        if (table === 'daily_street_status') {
-          return createChainableMock(statusWithTimes) as never
-        }
-        if (table === 'users') {
-          return createChainableMock(mockUsers) as never
-        }
-        if (table === 'street_status_entries') {
-          return createChainableMock([]) as never
-        }
-        return createChainableMock(null) as never
-      })
-
-      render(<StreetRow street={mockStreet} role="admin" selectedDate={new Date()} />)
-      
-      await waitFor(() => {
-        expect(screen.getByText(/Start:/)).toBeInTheDocument()
-      })
-
-      // Verify formatTimestamp from locale-config was called
-      expect(localeConfig.formatTimestamp).toHaveBeenCalledWith('2026-01-31T08:30:00Z')
-    })
-
-    it('handles null timestamps gracefully', async () => {
-      render(<StreetRow street={mockStreet} role="admin" selectedDate={new Date()} />)
-      
-      await waitFor(() => {
-        expect(screen.queryByText('Lädt...')).not.toBeInTheDocument()
-      })
-
-      // Should not show time badges when timestamps are null
-      expect(screen.queryByText(/Start:/)).not.toBeInTheDocument()
-      expect(screen.queryByText(/Fertig:/)).not.toBeInTheDocument()
-    })
-  })
-
-  describe('Assigned User Names Display', () => {
-    it('displays assigned user names in checkboxes when status is auf_dem_weg', async () => {
-      const statusWithAssignedUsers = { 
-        ...mockDailyStatus, 
-        status: 'auf_dem_weg',
-        assigned_users: ['user-1', 'user-2'],
-        started_at: '2026-01-31T08:00:00Z',
-      }
-      
-      vi.mocked(supabase.from).mockImplementation((table: string) => {
-        if (table === 'daily_street_status') {
-          return createChainableMock(statusWithAssignedUsers) as never
-        }
-        if (table === 'users') {
-          return createChainableMock(mockUsers) as never
-        }
-        if (table === 'street_status_entries') {
-          return createChainableMock([]) as never
-        }
-        return createChainableMock(null) as never
-      })
-
-      render(<StreetRow street={mockStreet} role="admin" selectedDate={new Date()} />)
-      
-      await waitFor(() => {
-        // User names should appear in the users assignment section
-        expect(screen.getByText('Max Mustermann')).toBeInTheDocument()
-        expect(screen.getByText('Anna Schmidt')).toBeInTheDocument()
-      })
-      
-      // Both checkboxes should be checked for assigned users
-      const checkboxes = screen.getAllByRole('checkbox')
-      expect(checkboxes[0]).toBeChecked()
-      expect(checkboxes[1]).toBeChecked()
-      
-      // Should show the count of assigned users
-      expect(screen.getByText(/2/)).toBeInTheDocument()
-      expect(screen.getByText(/ausgewählt/)).toBeInTheDocument()
-    })
-  })
-
-  describe('Status Insert on No Data', () => {
-    it('creates new status entry when no data exists for street/date', async () => {
-      // Return null for initial fetch to trigger insert
-      let callCount = 0
-      
-      vi.mocked(supabase.from).mockImplementation((table: string) => {
-        if (table === 'daily_street_status') {
-          const mock = createChainableMock(null)
-          // First call returns null (no data), subsequent calls return the inserted data
-          mock.then = vi.fn((resolve) => {
-            callCount++
-            if (callCount === 1) {
-              return resolve({ data: null, error: null })
-            }
-            return resolve({ data: mockDailyStatus, error: null })
-          })
-          return mock as never
-        }
-        if (table === 'users') {
-          return createChainableMock(mockUsers) as never
-        }
-        if (table === 'street_status_entries') {
-          return createChainableMock([]) as never
-        }
-        return createChainableMock(null) as never
-      })
-
-      render(<StreetRow street={mockStreet} role="admin" selectedDate={new Date()} />)
-      
-      await waitFor(() => {
-        // Should have attempted to insert new status
-        expect(supabase.from).toHaveBeenCalledWith('daily_street_status')
-      })
-    })
-  })
-
-  describe('Status CSS Classes', () => {
-    it('applies correct class for offen status', async () => {
-      render(<StreetRow street={mockStreet} role="admin" selectedDate={new Date()} />)
-      
-      await waitFor(() => {
-        expect(screen.queryByText('Lädt...')).not.toBeInTheDocument()
-      })
-
-      const statusSelect = screen.getByRole('combobox')
-      expect(statusSelect).toHaveClass('status-offen')
-    })
-
-    it('applies correct class for auf_dem_weg status', async () => {
-      const inProgressStatus = { ...mockDailyStatus, status: 'auf_dem_weg' }
-      
-      vi.mocked(supabase.from).mockImplementation((table: string) => {
-        if (table === 'daily_street_status') {
-          return createChainableMock(inProgressStatus) as never
-        }
-        if (table === 'users') {
-          return createChainableMock(mockUsers) as never
-        }
-        if (table === 'street_status_entries') {
-          return createChainableMock([]) as never
-        }
-        return createChainableMock(null) as never
-      })
-
-      render(<StreetRow street={mockStreet} role="admin" selectedDate={new Date()} />)
-      
-      await waitFor(() => {
-        const statusSelect = screen.getByRole('combobox')
-        expect(statusSelect).toHaveClass('status-auf_dem_weg')
-      })
-    })
-
-    it('applies correct class for erledigt status', async () => {
-      const completedStatus = { ...mockDailyStatus, status: 'erledigt' }
-      
-      vi.mocked(supabase.from).mockImplementation((table: string) => {
-        if (table === 'daily_street_status') {
-          return createChainableMock(completedStatus) as never
-        }
-        if (table === 'users') {
-          return createChainableMock(mockUsers) as never
-        }
-        if (table === 'street_status_entries') {
-          return createChainableMock([]) as never
-        }
-        return createChainableMock(null) as never
-      })
-
-      render(<StreetRow street={mockStreet} role="admin" selectedDate={new Date()} />)
-      
-      await waitFor(() => {
-        const statusSelect = screen.getByRole('combobox')
-        expect(statusSelect).toHaveClass('status-erledigt')
-      })
-    })
+  it('without a role or in multi-select mode nothing can be changed', () => {
+    const { unmount } = renderRow({ role: null })
+    expect(screen.getByRole('combobox')).toBeDisabled()
+    expect(screen.queryByRole('button', { name: 'Erledigt ohne Zeit' })).not.toBeInTheDocument()
+    unmount()
+    renderRow({ disabled: true })
+    expect(screen.getByRole('combobox')).toBeDisabled()
   })
 })

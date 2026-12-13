@@ -11,9 +11,21 @@ html {
   font-family: system-ui, Avenir, Helvetica, Arial, sans-serif;
   line-height: 1.5;
   font-weight: 400;
-  color-scheme: light dark;
+  /* The app is designed dark-only. Forcing dark keeps it identical on phones
+     set to light mode (native dropdowns, date pickers, scrollbars stay dark). */
+  color-scheme: dark;
   color: rgba(255, 255, 255, 0.87);
   background-color: #242424;
+
+  /* Shared colors (used by date-input.css and new components) */
+  --bg-primary: #1a1a1a;
+  --bg-secondary: #2a2a2a;
+  --bg-tertiary: #333333;
+  --border-color: #444444;
+  --text-primary: #f0f0f0;
+  --text-secondary: #bbbbbb;
+  --text-muted: #999999;
+  --primary-color: #646cff;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
@@ -33,6 +45,7 @@ a:hover {
 body {
   margin: 0;
   min-height: 100vh;
+  min-height: 100dvh;
   width: 100%;
   background-color: #242424;
   font-family: system-ui, Avenir, Helvetica, Arial, sans-serif;
@@ -65,19 +78,67 @@ button:focus-visible {
   outline: 4px auto -webkit-focus-ring-color;
 }
 
-@media (prefers-color-scheme: light) {
-  :root {
-    color: #213547;
-    background-color: #ffffff;
+/* Phones zoom into inputs with a font size below 16px (iOS) and do not zoom
+   back out. Keep form fields at 16px on touch screens. */
+@media (max-width: 768px), (pointer: coarse) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+  select,
+  textarea {
+    font-size: 16px !important;
   }
-  
-  a:hover {
-    color: #747bff;
-  }
-  
-  button {
-    background-color: #f9f9f9;
-  }
+}
+
+/* Shown when a login is not an admin/mitarbeiter account (App.tsx) */
+.no-access-screen {
+  min-height: 100vh;
+  min-height: 100dvh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1.5rem;
+  background: #1a1a1a;
+}
+
+.no-access-box {
+  max-width: 420px;
+  width: 100%;
+  background: #2a2a2a;
+  border: 1px solid #444;
+  border-radius: 14px;
+  padding: 1.5rem;
+  text-align: center;
+  color: #f0f0f0;
+}
+
+.no-access-box h2 {
+  margin: 0 0 0.75rem;
+  color: #fff;
+}
+
+.no-access-box p {
+  color: #bbb;
+  margin: 0 0 1.25rem;
+}
+
+.no-access-actions {
+  display: flex;
+  gap: 0.75rem;
+  justify-content: center;
+  flex-wrap: wrap;
+}
+
+.no-access-actions button {
+  min-height: 44px;
+  color: #fff;
+}
+
+.no-access-retry {
+  background: #646cff;
+}
+
+.no-access-logout {
+  background: #3a3a3a;
+  border-color: #555;
 }
 
 /* Global utility animations */

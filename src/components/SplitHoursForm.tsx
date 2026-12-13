@@ -69,7 +69,6 @@ export default function SplitHoursForm({
     supabase
       .from("users")
       .select("id, name")
-      .neq("role", "gast")
       .order("name")
       .then(({ data }) => setUsers(data ?? []));
   }, []);
@@ -389,7 +388,7 @@ export default function SplitHoursForm({
                             <label key={s.id} className={`split-street ${selected.has(s.id) ? "selected" : ""}`}>
                               <input type="checkbox" checked={selected.has(s.id)} onChange={() => toggleStreet(s.id)} />
                               <span className="split-street-name">{s.name}</span>
-                              {ticked.has(s.id) && <span className="split-badge done">✓ abgehakt</span>}
+                              {ticked.has(s.id) && <span className="split-badge done">✓ erledigt</span>}
                               {logged.has(s.id) && <span className="split-badge logged">⏱ hat Stunden</span>}
                             </label>
                           ))}

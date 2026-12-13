@@ -15,12 +15,12 @@ import GlobalToast from "./components/GlobalToast";
 const MapView = lazy(() => import("./pages/MapView"));
 const DailyOverview = lazy(() => import("./pages/DailyOverview"));
 
-type UserRole = "admin" | "mitarbeiter" | "gast" | null;
+type UserRole = "admin" | "mitarbeiter" | null;
 
 // Last role that was successfully loaded for a user (used if the DB is slow/unreachable).
 // Never falls back to a HIGHER role than the user actually had.
 const roleCacheKey = (userId: string) => `winterdienst_last_role_${userId}`;
-const isValidRole = (r: unknown): r is Exclude<UserRole, null> => r === "admin" || r === "mitarbeiter" || r === "gast";
+const isValidRole = (r: unknown): r is Exclude<UserRole, null> => r === "admin" || r === "mitarbeiter";
 
 // Main App component that manages authentication and renders either the Login page or Cities page.
 function App() {
@@ -29,10 +29,12 @@ function App() {
   const [userName, setUserName] = useState<string>("");
   const [passwordChanged, setPasswordChanged] = useState<boolean | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  // true when the role could not be loaded (no team account, or no connection)
+  const [noAccess, setNoAccess] = useState(false);
 
   // Load user role from DB - with cache and timeout.
-  // On failure: use the last known role of THIS user, otherwise "gast" (least privilege),
-  // and keep retrying in the background.
+  // On failure: use the last known role of THIS user, otherwise no access
+  // (only admin + mitarbeiter accounts may use the app), and keep retrying in the background.
   const fetchUserRole = async (userId: string, attempt = 0): Promise<void> => {
     try {
       const timeoutPromise = new Promise<null>((resolve) =>
@@ -44,6 +46,7 @@ function App() {
 
       if (userData && isValidRole(userData.role)) {
         setRole(userData.role);
+        setNoAccess(false);
         setUserName(userData.name || "");
         localStorage.setItem(roleCacheKey(userId), userData.role);
         return;
@@ -52,7 +55,13 @@ function App() {
     } catch (error) {
       console.warn("Role could not be loaded, using fallback:", error);
       const cached = localStorage.getItem(roleCacheKey(userId));
-      setRole(isValidRole(cached) ? cached : "gast");
+      if (isValidRole(cached)) {
+        setRole(cached);
+        setNoAccess(false);
+      } else {
+        setRole(null);
+        setNoAccess(true);
+      }
       if (attempt < 5) {
         setTimeout(() => fetchUserRole(userId, attempt + 1), 3000 * (attempt + 1));
       }
@@ -104,14 +113,6 @@ function App() {
 
     const { data: listener } = supabase.auth.onAuthStateChange(
       async (event, session) => {
-        // Ignore auth changes when a user is being created
-        // (detectable by localStorage flag)
-        const isCreatingUser = sessionStorage.getItem('winterdienst_new_user_data');
-        if (isCreatingUser && event === 'SIGNED_IN') {
-          console.log('Ignoring auth change during user creation');
-          return;
-        }
-        
         // On USER_UPDATED: User object has changed (e.g. after password change)
         // -> We need to read the new state
         if (event === 'USER_UPDATED' && session?.user) {
@@ -127,6 +128,7 @@ function App() {
         } else {
           setUser(null);
           setRole(null);
+          setNoAccess(false);
           setPasswordChanged(null);
         }
         // Ensure loading is off after auth state changes
@@ -145,6 +147,7 @@ function App() {
       // Reset state first for immediate UI change
       setUser(null);
       setRole(null);
+      setNoAccess(false);
       setPasswordChanged(null);
       setIsLoading(false);
       
@@ -153,9 +156,6 @@ function App() {
       
       // Then sign out from Supabase
       await supabase.auth.signOut();
-      
-      // Clean up localStorage
-      sessionStorage.removeItem('winterdienst_new_user_data');
     } catch (error) {
       console.error('Logout error:', error);
       // Reset state anyway
@@ -177,7 +177,7 @@ function App() {
         display: 'flex',
         justifyContent: 'center',
         alignItems: 'center',
-        height: '100vh',
+        height: '100dvh',
         background: '#1a1a1a',
         color: '#fff'
       }}>
@@ -210,6 +210,25 @@ function App() {
         onPasswordChanged={handlePasswordChanged}
         onLogout={handleLogout}
       />
+    );
+  }
+
+  // Logged in, but not a team account (or role could not be loaded)
+  if (noAccess || !role) {
+    return (
+      <div className="no-access-screen">
+        <div className="no-access-box">
+          <h2>Kein Zugriff</h2>
+          <p>
+            Dein Konto ist nicht für den Winterdienst freigeschaltet, oder die Verbindung ist gerade gestört.
+            Bitte wende dich an deinen Administrator.
+          </p>
+          <div className="no-access-actions">
+            <button className="no-access-retry" onClick={() => fetchUserRole(user.id)}>Erneut versuchen</button>
+            <button className="no-access-logout" onClick={handleLogout}>Abmelden</button>
+          </div>
+        </div>
+      </div>
     );
   }
 

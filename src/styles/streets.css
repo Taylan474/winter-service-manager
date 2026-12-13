@@ -3,6 +3,7 @@
   display: flex;
   flex-direction: column;
   min-height: 100vh;
+  min-height: 100dvh;
 }
 
 .streets-container {
@@ -476,4 +477,94 @@ justify-content: center;
 
 .team-chip-btn:hover {
   border-color: rgba(59, 130, 246, 0.6);
+}
+
+/* ---- Touch targets (gloves): at least 44px high ---- */
+.team-chip-btn,
+.multi-select-toggle-btn,
+.filter-btn,
+.back-btn {
+  min-height: 44px;
+}
+
+.clear-selection-btn {
+  min-width: 40px;
+  min-height: 40px;
+}
+
+.action-bar-buttons .action-btn {
+  min-height: 48px;
+  justify-content: center;
+}
+
+/* Multi-select bar on phones: 2-column grid instead of one squeezed row.
+   The main action ("Erledigt (ohne Zeit)") gets the full width. */
+@media (max-width: 768px) {
+  .multi-select-action-bar {
+    width: calc(100% - 1rem);
+    max-width: 520px;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.5rem;
+    padding: 0.75rem;
+    bottom: calc(70px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .action-bar-info {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .action-bar-buttons {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0.5rem;
+    width: 100%;
+    padding-top: 0;
+  }
+
+  .action-bar-buttons .action-btn {
+    padding: 0.6rem 0.5rem;
+    font-size: 0.9rem;
+  }
+
+  .action-bar-buttons .action-btn.erledigt {
+    grid-column: 1 / -1;
+    order: -1;
+  }
+}
+
+/* Undo "Neue Runde" for the whole city (only visible when there is something to undo) */
+.undo-city-round-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-height: 44px;
+  padding: 0.6rem 1rem;
+  border-radius: 10px;
+  border: 1px solid rgba(245, 158, 11, 0.5);
+  background: rgba(245, 158, 11, 0.1);
+  color: #fbbf24;
+  font-family: inherit;
+  font-size: 0.9rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.undo-city-round-btn:hover {
+  background: rgba(245, 158, 11, 0.2);
+  border-color: #f59e0b;
+}
+
+.action-btn.runde-zurueck {
+  background: transparent;
+  color: #fbbf24;
+  border: 1px solid rgba(245, 158, 11, 0.6) !important;
+}
+
+@media (max-width: 768px) {
+  /* 6th button (only when undo is possible) gets its own full row */
+  .action-bar-buttons .action-btn.runde-zurueck {
+    grid-column: 1 / -1;
+  }
 }

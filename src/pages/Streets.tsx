@@ -11,12 +11,13 @@ import TeamCompletionModal from "../components/TeamCompletionModal";
 import BatchStartModal from "../components/BatchStartModal";
 import TeamPickerModal from "../components/TeamPickerModal";
 import ConfirmModal from "../components/ConfirmModal";
-import { markStreetsDone, quickMarkDone, startNewRounds } from "../lib/street-status";
+import { markStreetsDone, quickMarkDone, resetStreetToOpen, startNewRounds, undoNewRounds } from "../lib/street-status";
 import { loadTeam } from "../lib/team-memory";
 import { notify } from "../lib/notify";
+import { StreetDayContext, useStreetDayData, type StreetDay } from "../lib/street-day";
 import "../styles/streets.css";
 
-type UserRole = "admin" | "mitarbeiter" | "gast" | null;
+type UserRole = "admin" | "mitarbeiter" | null;
 
 type StreetsProps = {
   role: UserRole;
@@ -26,7 +27,6 @@ type StreetsProps = {
 
 import type { Street } from "../types/street";
 import { toLocalDateString } from "../lib/date-utils";
-import { safeWrite } from "../lib/safe-write";
 
 type FilterType = "all" | "private" | "bg" | "offen" | "erledigt" | "meine_erledigt";
 
@@ -42,7 +42,6 @@ export default function Streets({ role, user }: StreetsProps) {
   const [showAreaManager, setShowAreaManager] = useState(false);
   const [selectedDate, setSelectedDate] = useState<Date>(new Date());
   const [isLoading, setIsLoading] = useState(true);
-  const [streetStatuses, setStreetStatuses] = useState<Map<string, { status: string; assignedUsers: string[] }>>(new Map());
   const [streetOrder, setStreetOrder] = useState<Map<string, number>>(new Map());
   
   // Multi-select mode state
@@ -53,15 +52,19 @@ export default function Streets({ role, user }: StreetsProps) {
   const [currentUserId, setCurrentUserId] = useState<string | null>(null);
   const [showTeamPicker, setShowTeamPicker] = useState(false);
   const [teamVersion, setTeamVersion] = useState(0); // bump to re-read the remembered team
-  const [userNames, setUserNames] = useState<Map<string, string>>(new Map());
+  const [users, setUsers] = useState<{ id: string; name: string }[]>([]);
   const [confirmRound, setConfirmRound] = useState<{ label: string; ids: string[] } | null>(null);
   const [isBusy, setIsBusy] = useState(false);
+  const [confirmOpenIds, setConfirmOpenIds] = useState<string[] | null>(null);
+  const [confirmUndo, setConfirmUndo] = useState<{ label: string; ids: string[] } | null>(null);
 
+  // Loaded once for the whole page (street rows share it)
   useEffect(() => {
-    supabase.from("users").select("id, name").then(({ data }) => {
-      setUserNames(new Map((data ?? []).map((u) => [u.id, (u.name ?? "").trim()])));
+    supabase.from("users").select("id, name").order("name").then(({ data }) => {
+      setUsers((data ?? []).map((u) => ({ id: u.id, name: (u.name ?? "").trim() })));
     });
   }, []);
+  const userNames = useMemo(() => new Map(users.map((u) => [u.id, u.name])), [users]);
 
   // Get current user ID
   useEffect(() => {
@@ -173,28 +176,23 @@ export default function Streets({ role, user }: StreetsProps) {
     setStreets(streetsData);
   }, [city?.id]);
 
-  // Load status for all streets for the selected day
-  const fetchStreetStatuses = useCallback(async () => {
-    if (!city?.id) return;
-    
-    const dateString = toLocalDateString(selectedDate);
-    
-    const { data, error } = await supabase
-      .from("daily_street_status")
-      .select("street_id, status, assigned_users")
-      .eq("date", dateString);
-    
-    if (!error && data) {
-      const statusMap = new Map<string, { status: string; assignedUsers: string[] }>();
-      data.forEach(item => {
-        statusMap.set(item.street_id, {
-          status: item.status,
-          assignedUsers: item.assigned_users || [],
-        });
-      });
-      setStreetStatuses(statusMap);
-    }
-  }, [city?.id, selectedDate]);
+  // Status + round history of all streets of this city for the selected day:
+  // one request and one realtime channel for the whole page
+  const dateString = toLocalDateString(selectedDate);
+  const cityStreetIds = useMemo(() => streets.map((s) => s.id), [streets]);
+  const dayData = useStreetDayData(cityStreetIds, dateString);
+  const streetStatuses = dayData.statuses;
+  const fetchStreetStatuses = dayData.refresh;
+  const streetDay: StreetDay = useMemo(() => ({
+    dateString,
+    currentUserId,
+    users,
+    statuses: dayData.statuses,
+    history: dayData.history,
+    loaded: dayData.loaded,
+    patchStatus: dayData.patchStatus,
+    refresh: dayData.refresh,
+  }), [dateString, currentUserId, users, dayData.statuses, dayData.history, dayData.loaded, dayData.patchStatus, dayData.refresh]);
 
   // Refresh with cache invalidation
   const refreshData = useCallback(async () => {
@@ -251,41 +249,28 @@ export default function Streets({ role, user }: StreetsProps) {
     if (selectedStreetIds.size === 0) return;
     
     if (action === "offen") {
-      // Reset to offen - no modal needed, just update directly
-      const dateString = toLocalDateString(selectedDate);
-      const now = new Date().toISOString();
-      
-      for (const streetId of selectedStreetIds) {
-        // Update status
-        await safeWrite("Status", () => supabase
-          .from("daily_street_status")
-          .upsert({
-            street_id: streetId,
-            date: dateString,
-            status: "offen",
-            started_at: null,
-            finished_at: null,
-            assigned_users: [],
-            changed_by: currentUserId,
-            updated_at: now,
-          }, { onConflict: "street_id,date" }));
-        
-        // Delete work logs for this street/date
-        await safeWrite("Status", () => supabase
-          .from("work_logs")
-          .delete()
-          .eq("street_id", streetId)
-          .eq("date", dateString));
-      }
-      
-      clearSelection();
-      fetchStreetStatuses();
+      // Deletes work time -> ask first (see confirmOpenIds)
+      setConfirmOpenIds(Array.from(selectedStreetIds));
     } else if (currentUserId) {
       // Show modal for erledigt and auf_dem_weg (team selection)
       setBatchAction(action);
       setShowBatchModal(true);
     }
-  }, [selectedStreetIds, currentUserId, selectedDate, clearSelection, fetchStreetStatuses]);
+  }, [selectedStreetIds, currentUserId]);
+
+  // Batch "Offen" after confirmation: status back to offen + delete work logs
+  // (admins: of everyone, workers: only their own - RLS enforces this too)
+  const runBatchOpen = useCallback(async (ids: string[]) => {
+    setConfirmOpenIds(null);
+    if (!currentUserId) return;
+    setIsBusy(true);
+    const dateStr = toLocalDateString(selectedDate);
+    await Promise.all(ids.map((id) => resetStreetToOpen(id, dateStr, currentUserId, role === "admin")));
+    setIsBusy(false);
+    notify(`${ids.length} Straße(n) wieder auf offen gesetzt`, "success");
+    clearSelection();
+    fetchStreetStatuses();
+  }, [currentUserId, selectedDate, role, clearSelection, fetchStreetStatuses]);
 
   // Handle batch completion from modal
   const handleBatchCompletion = useCallback(async (
@@ -314,7 +299,7 @@ export default function Streets({ role, user }: StreetsProps) {
       await quickMarkDone(ids, dateString, loadTeam(dateString, currentUserId), currentUserId);
     }
     setIsBusy(false);
-    notify(ids.length > 0 ? `${ids.length} Straße(n) abgehakt` : "Alle ausgewählten Straßen sind schon erledigt", ids.length > 0 ? "success" : "info");
+    notify(ids.length > 0 ? `${ids.length} Straße(n) als erledigt markiert` : "Alle ausgewählten Straßen sind schon erledigt", ids.length > 0 ? "success" : "info");
     clearSelection();
     fetchStreetStatuses();
   }, [currentUserId, selectedStreetIds, selectedDate, isBusy, streetStatuses, clearSelection, fetchStreetStatuses]);
@@ -330,6 +315,44 @@ export default function Streets({ role, user }: StreetsProps) {
     clearSelection();
     fetchStreetStatuses();
   }, [currentUserId, selectedDate, clearSelection, fetchStreetStatuses]);
+
+  // Other day or other filter: the selection would refer to streets/statuses
+  // that are no longer shown -> end multi-select and close open batch dialogs.
+  useEffect(() => {
+    setSelectedStreetIds(new Set());
+    setMultiSelectMode(false);
+    setShowBatchModal(false);
+    setBatchAction(null);
+    setConfirmRound(null);
+    setConfirmOpenIds(null);
+    setConfirmUndo(null);
+  }, [dateString, filter]);
+
+  // Streets whose "Neue Runde" can be undone: new round (>1) not worked on yet
+  const undoableIdsOf = useCallback(
+    (ids: string[]) => ids.filter((id) => {
+      const st = streetStatuses.get(id);
+      return st?.status === "offen" && (st.current_round ?? 1) > 1;
+    }),
+    [streetStatuses]
+  );
+  const cityUndoableIds = useMemo(() => undoableIdsOf(streets.map((s) => s.id)), [undoableIdsOf, streets]);
+
+  // Undo "Neue Runde" for a Gebiet, the whole city or the selection
+  const runUndoRound = useCallback(async (ids: string[]) => {
+    setConfirmUndo(null);
+    setIsBusy(true);
+    const { undone, failed } = await undoNewRounds(ids, toLocalDateString(selectedDate));
+    setIsBusy(false);
+    notify(
+      failed > 0
+        ? `${undone.length} Straße(n) zurückgenommen, ${failed} nicht möglich (schon bearbeitet?)`
+        : `Neue Runde für ${undone.length} Straße(n) zurückgenommen`,
+      failed > 0 ? "info" : "success"
+    );
+    clearSelection();
+    fetchStreetStatuses();
+  }, [selectedDate, clearSelection, fetchStreetStatuses]);
 
   const doneIdsOf = useCallback(
     (ids: string[]) => ids.filter((id) => streetStatuses.get(id)?.status === "erledigt"),
@@ -352,7 +375,7 @@ export default function Streets({ role, user }: StreetsProps) {
     return street ? { 
       id: street.id, 
       name: street.name,
-      assignedUsers: statusData?.assignedUsers || []
+      assignedUsers: statusData?.assigned_users || []
     } : null;
   }).filter(Boolean) as { id: string; name: string; assignedUsers: string[] }[];
 
@@ -373,13 +396,6 @@ export default function Streets({ role, user }: StreetsProps) {
       loadStreetOrder();
     }
   }, [city?.id, fetchStreetsAndAreas, loadStreetOrder]);
-
-  // Load status when date or city changes
-  useEffect(() => {
-    if (city) {
-      fetchStreetStatuses();
-    }
-  }, [city?.id, selectedDate, fetchStreetStatuses]);
 
   // Listen for real-time area changes
   useEffect(() => {
@@ -419,24 +435,6 @@ export default function Streets({ role, user }: StreetsProps) {
     };
   }, [city?.id, refreshData]);
 
-  // Listen for real-time status changes
-  useEffect(() => {
-    if (!city?.id) return;
-    
-    const channel = supabase
-      .channel(`status-changes-${city.id}-${toLocalDateString(selectedDate)}`)
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "daily_street_status" },
-        () => {
-          fetchStreetStatuses();
-        }
-      )
-      .subscribe();
-    return () => {
-      supabase.removeChannel(channel).catch(console.error);
-    };
-  }, [city?.id, selectedDate, fetchStreetStatuses]);
 // Filter streets by filter type and search query
   
   const filterStreets = (areaStreets: any[]) => {
@@ -475,7 +473,7 @@ export default function Streets({ role, user }: StreetsProps) {
         // Show if status is erledigt AND current user is in assigned_users
         return statusData?.status === "erledigt" && 
                user?.id && 
-               statusData.assignedUsers.includes(user.id);
+               statusData.assigned_users.includes(user.id);
       });
     }
     
@@ -504,12 +502,12 @@ export default function Streets({ role, user }: StreetsProps) {
             <div className="spinner" style={{
               width: '40px',
               height: '40px',
-              border: '4px solid #f3f3f3',
-              borderTop: '4px solid #3498db',
+              border: '4px solid #333',
+              borderTop: '4px solid #646cff',
               borderRadius: '50%',
               animation: 'spin 1s linear infinite'
             }}></div>
-            <p style={{ color: '#666' }}>Lade Stadt...</p>
+            <p style={{ color: '#aaa' }}>Lade Stadt...</p>
           </div>
         </div>
       </div>
@@ -614,8 +612,9 @@ export default function Streets({ role, user }: StreetsProps) {
               <button
                 className={`filter-btn ${filter === "meine_erledigt" ? "active" : ""}`}
                 onClick={() => setFilter("meine_erledigt")}
+                title="Nur Straßen, die du (mit deinem Team) erledigt hast"
               >
-                Meine
+                Von mir erledigt
               </button>
               {FEATURE_FLAGS.enableBGFilter && (
                 <>
@@ -654,7 +653,7 @@ export default function Streets({ role, user }: StreetsProps) {
           )}
 
           {/* Multi-select toggle button */}
-          {role !== "gast" && (
+          {role && (
             <button 
               onClick={toggleMultiSelectMode} 
               className={`multi-select-toggle-btn ${multiSelectMode ? 'active' : ''}`}
@@ -685,14 +684,27 @@ export default function Streets({ role, user }: StreetsProps) {
             </button>
           )}
 
+          {/* Undo an accidental "Neue Runde" for the whole city (only shown when possible) */}
+          {role && cityUndoableIds.length > 0 && !multiSelectMode && (
+            <button
+              onClick={() => setConfirmUndo({ label: `ganz ${city.name}`, ids: cityUndoableIds })}
+              className="undo-city-round-btn"
+              disabled={isBusy}
+              title="Versehentlich gestartete neue Runde zurücknehmen"
+            >
+              ↶ Runde zurücknehmen ({cityUndoableIds.length})
+            </button>
+          )}
+
           {/* Team used by the one-tap "Abhaken" buttons */}
-          {role !== "gast" && currentUserId && (
-            <button onClick={() => setShowTeamPicker(true)} className="team-chip-btn" title="Team für Abhaken ändern">
+          {role && currentUserId && (
+            <button onClick={() => setShowTeamPicker(true)} className="team-chip-btn" title="Team für „Erledigt (ohne Zeit)“ ändern">
               👥 Team: <strong>{teamLabel || "Du"}</strong>
             </button>
           )}
         </div>
 
+        <StreetDayContext.Provider value={streetDay}>
         <div className="areas-list">
           {areas.length === 0 ? (
             <div className="no-data-wrapper">
@@ -739,7 +751,6 @@ export default function Streets({ role, user }: StreetsProps) {
                   onStreetAdded={refreshData}
                   onMoveStreet={moveStreet}
                   role={role}
-                  selectedDate={selectedDate}
                   multiSelectMode={multiSelectMode}
                   selectedStreetIds={selectedStreetIds}
                   onToggleStreetSelection={toggleStreetSelection}
@@ -752,11 +763,20 @@ export default function Streets({ role, user }: StreetsProps) {
                       ids: doneIdsOf(areaStreets.map((s) => s.id)),
                     })
                   }
+                  undoCount={undoableIdsOf(areaStreets.map((s) => s.id)).length}
+                  onUndoRound={() =>
+                    setConfirmUndo({
+                      label: `Gebiet "${areaObj.name}"`,
+                      ids: undoableIdsOf(areaStreets.map((s) => s.id)),
+                    })
+                  }
+                  onToggleMultiSelect={toggleMultiSelectMode}
                 />
               );
             })
           )}
         </div>
+        </StreetDayContext.Provider>
 
         {showAreaManager && (
           <AreaManager
@@ -810,7 +830,7 @@ export default function Streets({ role, user }: StreetsProps) {
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                   <polyline points="20 6 9 17 4 12" />
                 </svg>
-                Abhaken
+                Erledigt (ohne Zeit)
               </button>
               <button 
                 className="action-btn erledigt-zeit"
@@ -821,7 +841,7 @@ export default function Streets({ role, user }: StreetsProps) {
                   <circle cx="12" cy="12" r="10" />
                   <polyline points="12 6 12 12 16 14" />
                 </svg>
-                Mit Zeit
+                Erledigt + Zeit
               </button>
               <button
                 className="action-btn neue-runde"
@@ -842,8 +862,47 @@ export default function Streets({ role, user }: StreetsProps) {
                 </svg>
                 Neue Runde
               </button>
+              {undoableIdsOf(Array.from(selectedStreetIds)).length > 0 && (
+                <button
+                  className="action-btn runde-zurueck"
+                  disabled={isBusy}
+                  onClick={() =>
+                    setConfirmUndo({ label: "der Auswahl", ids: undoableIdsOf(Array.from(selectedStreetIds)) })
+                  }
+                  title="Versehentlich gestartete neue Runde zurücknehmen"
+                >
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <path d="M3 7v6h6" />
+                    <path d="M21 17a9 9 0 0 0-15-6.7L3 13" />
+                  </svg>
+                  Runde zurück
+                </button>
+              )}
             </div>
           </div>
+        )}
+
+        {confirmOpenIds && (
+          <ConfirmModal
+            title="Wieder auf offen setzen?"
+            message={`${confirmOpenIds.length} Straße(n) werden wieder auf offen gesetzt.\n\n${role === "admin"
+              ? "Dabei werden die eingetragenen Arbeitszeiten ALLER Mitarbeiter für diese Straßen an diesem Tag gelöscht."
+              : "Dabei wird deine eingetragene Arbeitszeit für diese Straßen an diesem Tag gelöscht."}`}
+            confirmText="Auf offen setzen"
+            danger
+            onConfirm={() => runBatchOpen(confirmOpenIds)}
+            onCancel={() => setConfirmOpenIds(null)}
+          />
+        )}
+
+        {confirmUndo && (
+          <ConfirmModal
+            title="Neue Runde rückgängig machen?"
+            message={`${confirmUndo.ids.length} Straße(n) in ${confirmUndo.label} gehen zurück zur vorherigen Runde – mit Status, Zeiten und Team von vorher.\n\nNur Straßen, deren neue Runde noch nicht bearbeitet wurde, sind betroffen. Arbeitszeiten bleiben unverändert.`}
+            confirmText="Rückgängig machen"
+            onConfirm={() => runUndoRound(confirmUndo.ids)}
+            onCancel={() => setConfirmUndo(null)}
+          />
         )}
 
         {confirmRound && (

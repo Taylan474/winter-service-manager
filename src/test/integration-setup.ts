@@ -30,12 +30,14 @@ export const TEST_USERS = {
     password: 'Worker123!',
     role: 'mitarbeiter',
   },
-  gast: {
-    email: 'guest@test.local',
-    password: 'Guest123!',
-    role: 'gast',
+  // Login WITHOUT a row in public.users (e.g. someone who signed up on their own).
+  // Must not be able to read or write anything.
+  outsider: {
+    email: 'outsider@test.local',
+    password: 'Outsider123!',
+    role: null,
   },
-};
+} as const;
 
 // Client instances
 let supabaseAnon: SupabaseClient | null = null;
@@ -114,6 +116,8 @@ export async function setupTestUsers(): Promise<void> {
     }
 
     const userId = authData?.user?.id;
+    // Outsider: login only, no team account
+    if (userData.role === null) continue;
     if (!userId) {
       // User might already exist, try to get their ID
       const { data: existingUser } = await service.auth.admin.listUsers();

@@ -52,15 +52,8 @@ describe('Permissions System', () => {
       expect(mitarbeiterPerms).toContain('status:update')
     })
 
-    it('should define permissions for gast role', () => {
-      const gastPerms = DEFAULT_ROLE_PERMISSIONS.gast
-      expect(gastPerms).toBeDefined()
-      // Gast should only have view permissions
-      expect(gastPerms).toContain('streets:view')
-      expect(gastPerms).toContain('cities:view')
-      // Gast should NOT have edit permissions
-      expect(gastPerms).not.toContain('streets:edit')
-      expect(gastPerms).not.toContain('users:create')
+    it('should only define admin and mitarbeiter roles (no guest role)', () => {
+      expect(Object.keys(DEFAULT_ROLE_PERMISSIONS).sort()).toEqual(['admin', 'mitarbeiter'])
     })
 
     it('admin should have all permissions that mitarbeiter has', () => {
@@ -69,15 +62,6 @@ describe('Permissions System', () => {
       
       mitarbeiterPerms.forEach(perm => {
         expect(adminPerms.has(perm)).toBe(true)
-      })
-    })
-
-    it('mitarbeiter should have all permissions that gast has', () => {
-      const mitarbeiterPerms = new Set(DEFAULT_ROLE_PERMISSIONS.mitarbeiter)
-      const gastPerms = DEFAULT_ROLE_PERMISSIONS.gast
-      
-      gastPerms.forEach(perm => {
-        expect(mitarbeiterPerms.has(perm)).toBe(true)
       })
     })
   })
@@ -188,7 +172,7 @@ describe('usePermission hook', () => {
 })
 
 describe('Role Hierarchy', () => {
-  const roles: UserRole[] = ['admin', 'mitarbeiter', 'gast']
+  const roles: UserRole[] = ['admin', 'mitarbeiter']
   
   it('should have admin with most permissions', () => {
     const permCounts = roles.map(role => ({
@@ -201,20 +185,6 @@ describe('Role Hierarchy', () => {
     
     otherCounts.forEach(count => {
       expect(adminCount).toBeGreaterThanOrEqual(count)
-    })
-  })
-
-  it('should have gast with fewest permissions', () => {
-    const permCounts = roles.map(role => ({
-      role,
-      count: DEFAULT_ROLE_PERMISSIONS[role].length
-    }))
-    
-    const gastCount = permCounts.find(p => p.role === 'gast')!.count
-    const otherCounts = permCounts.filter(p => p.role !== 'gast').map(p => p.count)
-    
-    otherCounts.forEach(count => {
-      expect(gastCount).toBeLessThanOrEqual(count)
     })
   })
 })

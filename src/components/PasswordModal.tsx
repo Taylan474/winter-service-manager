@@ -6,6 +6,8 @@ type PasswordModalProps = {
   userEmail: string;
   tempPassword: string;
   onClose: () => void;
+  // Heading, e.g. for a password reset instead of a new account
+  title?: string;
 };
 
 // Password Modal, welches Daten von neu angelegten Mitarbeitern anzeigt. Aber nur Mitarbeiter die vom Admin erstellt wurden.
@@ -14,6 +16,7 @@ export default function PasswordModal({
   userEmail,
   tempPassword,
   onClose,
+  title = "Mitarbeiter erfolgreich erstellt!",
 }: PasswordModalProps) {
     
   const [copied, setCopied] = useState(false);
@@ -64,7 +67,7 @@ Bitte ändere das Passwort nach dem ersten Login.`;
             <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
             <polyline points="22 4 12 14.01 9 11.01" />
           </svg>
-          <h2>Mitarbeiter erfolgreich erstellt!</h2>
+          <h2>{title}</h2>
           <p className="success-subtitle">
             Bitte teile diese Login-Daten dem Mitarbeiter mit
           </p>

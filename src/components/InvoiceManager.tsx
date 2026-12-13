@@ -10,7 +10,7 @@ import type { Invoice, InvoiceItem, Customer, InvoiceTemplate, InvoiceFormData, 
 import { toLocalDateString } from "../lib/date-utils";
 
 type InvoiceManagerProps = {
-  role: 'admin' | 'mitarbeiter' | 'gast' | null;
+  role: 'admin' | 'mitarbeiter' | null;
   userId: string;
 };
 

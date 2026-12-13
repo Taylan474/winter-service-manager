@@ -11,7 +11,7 @@ import '../styles/billing.css';
 type BillingTab = 'invoices' | 'customers' | 'pricing' | 'templates' | 'reports';
 
 type BillingProps = {
-  role: 'admin' | 'mitarbeiter' | 'gast' | null;
+  role: 'admin' | 'mitarbeiter' | null;
   userId: string;
 };
 

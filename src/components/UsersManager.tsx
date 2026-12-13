@@ -8,7 +8,7 @@ import "../styles/manager.css";
 type User = {
   id: string;
   email: string;
-  role: "admin" | "mitarbeiter" | "gast";
+  role: "admin" | "mitarbeiter";
   name: string;
 };
 
@@ -17,18 +17,34 @@ type UsersManagerProps = {
   onRefresh: () => void;
 };
 
-// Key for sessionStorage (cleared when the tab closes) to store password data
-const PASSWORD_DATA_KEY = 'winterdienst_new_user_data';
+// Calls the admin-users Edge Function (runs with the service-role key on the server)
+async function callAdminUsers<T>(body: Record<string, unknown>): Promise<T> {
+  const { data, error } = await supabase.functions.invoke("admin-users", { body });
+  if (error) {
+    let message = error.message;
+    try {
+      const ctx = (error as { context?: Response }).context;
+      if (ctx && typeof ctx.json === "function") {
+        const parsed = await ctx.json();
+        if (parsed?.error) message = parsed.error;
+      }
+    } catch {
+      // keep generic message
+    }
+    throw new Error(message);
+  }
+  return data as T;
+}
 
 // UserManager component to manage employees (add, edit, delete)
 export default function UsersManager({ onClose, onRefresh }: UsersManagerProps) {
   const [users, setUsers] = useState<User[]>([]);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editName, setEditName] = useState("");
-  const [editRole, setEditRole] = useState<"admin" | "mitarbeiter" | "gast">("mitarbeiter");
+  const [editRole, setEditRole] = useState<"admin" | "mitarbeiter">("mitarbeiter");
   const [newUserName, setNewUserName] = useState("");
   const [newUserEmail, setNewUserEmail] = useState("");
-  const [newUserRole, setNewUserRole] = useState<"admin" | "mitarbeiter" | "gast">("mitarbeiter");
+  const [newUserRole, setNewUserRole] = useState<"admin" | "mitarbeiter">("mitarbeiter");
   const [loading, setLoading] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState<User | null>(null);
   // Password modal state
@@ -37,27 +53,14 @@ export default function UsersManager({ onClose, onRefresh }: UsersManagerProps) 
     name: string;
     email: string;
     password: string;
+    title: string;
   } | null>(null);
+  const [confirmReset, setConfirmReset] = useState<User | null>(null);
   const [alertModal, setAlertModal] = useState<{ show: boolean; title: string; message: string; type?: "error" | "warning" | "success" | "info" }>({ 
     show: false, 
     title: "", 
     message: "" 
   });
-
-  // On mount, check if password data exists in sessionStorage (after auth state change)
-  useEffect(() => {
-    const savedData = sessionStorage.getItem(PASSWORD_DATA_KEY);
-    if (savedData) {
-      try {
-        const data = JSON.parse(savedData);
-        setPasswordData(data);
-        setShowPasswordModal(true);
-        sessionStorage.removeItem(PASSWORD_DATA_KEY);
-      } catch (e) {
-        sessionStorage.removeItem(PASSWORD_DATA_KEY);
-      }
-    }
-  }, []);
 
   // Load all users from the database
   const fetchUsers = async () => {
@@ -121,43 +124,34 @@ export default function UsersManager({ onClose, onRefresh }: UsersManagerProps) 
     onRefresh();
   };
 
-  // Delete user from the database
+  // Delete login + user row (via Edge Function, so the login really stops working)
   const deleteUser = async (user: User) => {
     setLoading(true);
-    
-    const { error: deleteError } = await supabase
-      .from("users")
-      .delete()
-      .eq("id", user.id);
-    
-    if (deleteError) {
-      console.error("Fehler beim Löschen:", deleteError);
-      setAlertModal({ show: true, title: "Fehler", message: "Fehler beim Löschen des Mitarbeiters.", type: "error" });
+    try {
+      await callAdminUsers({ action: "delete", userId: user.id });
+    } catch (err) {
+      setAlertModal({ show: true, title: "Fehler", message: "Fehler beim Löschen des Mitarbeiters:\n" + (err as Error).message, type: "error" });
       setLoading(false);
       return;
     }
-
-    const { error: authError } = await supabase.auth.admin.deleteUser(user.id);
-    
     setLoading(false);
-
-    if (authError) {
-      console.warn("Auth-User konnte nicht gelöscht werden:", authError);
-      setAlertModal({ show: true, title: "Hinweis", message: "Mitarbeiter aus Datenbank gelöscht, aber Auth-Account muss manuell im Supabase Dashboard gelöscht werden.", type: "info" });
-    }
-
     setConfirmDelete(null);
     fetchUsers();
     onRefresh();
   };
 
-  const generateTempPassword = () => {
-    const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!@#$%';
-    let password = '';
-    for (let i = 0; i < 12; i++) {
-      password += chars.charAt(Math.floor(Math.random() * chars.length));
+  // Give the user a new temporary password (they must change it at next login)
+  const resetPassword = async (user: User) => {
+    setLoading(true);
+    try {
+      const { password } = await callAdminUsers<{ password: string }>({ action: "reset_password", userId: user.id });
+      setPasswordData({ name: user.name, email: user.email, password, title: "Neues Passwort erstellt!" });
+      setShowPasswordModal(true);
+    } catch (err) {
+      setAlertModal({ show: true, title: "Fehler", message: "Passwort konnte nicht zurückgesetzt werden:\n" + (err as Error).message, type: "error" });
     }
-    return password;
+    setLoading(false);
+    setConfirmReset(null);
   };
 
   const addUser = async () => {
@@ -188,116 +182,28 @@ export default function UsersManager({ onClose, onRefresh }: UsersManagerProps) 
   setLoading(true);
 
   try {
-    const tempPassword = generateTempPassword();
     const savedName = newUserName.trim();
     const savedEmail = newUserEmail.trim();
-    
-    // IMPORTANT: Store password data in sessionStorage BEFORE signUp is called
-    // This way it survives auth state changes that re-render the component
-    const userDataForModal = {
+    const { password } = await callAdminUsers<{ id: string; password: string }>({
+      action: "create",
       name: savedName,
       email: savedEmail,
-      password: tempPassword,
-    };
-    sessionStorage.setItem(PASSWORD_DATA_KEY, JSON.stringify(userDataForModal));
-
-    // Save admin session for later restoration
-    const { data: { session: adminSession } } = await supabase.auth.getSession();
-    
-    // Create new user - this can trigger auth state change!
-    // IMPORTANT: Set password_changed: false in user_metadata
-    const { data: authData, error: authError } = await supabase.auth.signUp({
-      email: savedEmail,
-      password: tempPassword,
-      options: {
-        emailRedirectTo: undefined,
-        data: {
-          name: savedName,
-          password_changed: false  // Wird beim ersten Passwort-Wechsel auf true gesetzt
-        }
-      }
+      role: newUserRole,
     });
 
-    if (authError) {
-      sessionStorage.removeItem(PASSWORD_DATA_KEY);
-      setLoading(false);
-      setAlertModal({ show: true, title: "Fehler", message: "Fehler beim Erstellen des Login-Accounts:\n" + authError.message, type: "error" });
-      return;
-    }
-
-    if (!authData.user) {
-      sessionStorage.removeItem(PASSWORD_DATA_KEY);
-      setLoading(false);
-      setAlertModal({ show: true, title: "Fehler", message: "Fehler: Kein User wurde erstellt", type: "error" });
-      return;
-    }
-
-    // Wait briefly for DB sync
-    await new Promise(resolve => setTimeout(resolve, 300));
-
-    // Insert user into our users table
-    const { error: dbError } = await supabase
-      .from("users")
-      .insert({ 
-        id: authData.user.id,
-        name: savedName,
-        email: savedEmail,
-        role: newUserRole,
-        password_changed: false
-      });
-
-    if (dbError) {
-      sessionStorage.removeItem(PASSWORD_DATA_KEY);
-      setLoading(false);
-      setAlertModal({ show: true, title: "Fehler", message: "Login-Account wurde erstellt, aber Fehler beim Speichern der User-Daten:\n" + dbError.message, type: "error" });
-      return;
-    }
-
-    // Restore admin session
-    if (adminSession) {
-      await supabase.auth.setSession({
-        access_token: adminSession.access_token,
-        refresh_token: adminSession.refresh_token
-      });
-      // Wait for session to stabilize
-      await new Promise(resolve => setTimeout(resolve, 500));
-    }
-
-    // Reset form
     setNewUserName("");
     setNewUserEmail("");
     setNewUserRole("mitarbeiter");
-    
     setLoading(false);
 
-    // Show password modal (get data from sessionStorage in case component was re-rendered)
-    const storedData = sessionStorage.getItem(PASSWORD_DATA_KEY);
-    if (storedData) {
-      try {
-        const data = JSON.parse(storedData);
-        setPasswordData(data);
-        setShowPasswordModal(true);
-        sessionStorage.removeItem(PASSWORD_DATA_KEY);
-      } catch (e) {
-        // Fallback: display directly
-        setPasswordData(userDataForModal);
-        setShowPasswordModal(true);
-        sessionStorage.removeItem(PASSWORD_DATA_KEY);
-      }
-    } else {
-      // Data was already processed by useEffect
-      setPasswordData(userDataForModal);
-      setShowPasswordModal(true);
-    }
+    setPasswordData({ name: savedName, email: savedEmail, password, title: "Mitarbeiter erfolgreich erstellt!" });
+    setShowPasswordModal(true);
 
-    // Update user list
     fetchUsers();
     onRefresh();
-
   } catch (err) {
-    sessionStorage.removeItem(PASSWORD_DATA_KEY);
     setLoading(false);
-    setAlertModal({ show: true, title: "Fehler", message: "Ein unerwarteter Fehler ist aufgetreten:\n" + err, type: "error" });
+    setAlertModal({ show: true, title: "Fehler", message: "Fehler beim Erstellen des Mitarbeiters:\n" + (err as Error).message, type: "error" });
   }
 };
 
@@ -305,7 +211,6 @@ export default function UsersManager({ onClose, onRefresh }: UsersManagerProps) 
     switch (role) {
       case "admin": return "#ff5555";
       case "mitarbeiter": return "#646cff";
-      case "gast": return "#888";
       default: return "#888";
     }
   };
@@ -314,15 +219,9 @@ export default function UsersManager({ onClose, onRefresh }: UsersManagerProps) 
     switch (role) {
       case "admin": return "Admin";
       case "mitarbeiter": return "Mitarbeiter";
-      case "gast": return "Gast";
       default: return role;
     }
   };
-
-  useEffect(() => {
-    return () => {
-    };
-  }, []);
 
   return (
     <>
@@ -371,7 +270,6 @@ export default function UsersManager({ onClose, onRefresh }: UsersManagerProps) 
                           <select value={editRole} onChange={(e) => setEditRole(e.target.value as any)} className="edit-role-select">
                             <option value="admin">Admin</option>
                             <option value="mitarbeiter">Mitarbeiter</option>
-                            <option value="gast">Gast</option>
                           </select>
                         </div>
                         <div className="item-actions">
@@ -406,6 +304,12 @@ export default function UsersManager({ onClose, onRefresh }: UsersManagerProps) 
                               <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
                             </svg>
                           </button>
+                          <button className="edit-btn" onClick={() => setConfirmReset(user)} disabled={loading} title="Neues Passwort erstellen" aria-label="Neues Passwort erstellen">
+                            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                              <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
+                              <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+                            </svg>
+                          </button>
                           <button className="delete-btn" onClick={() => setConfirmDelete(user)} disabled={loading} title="Löschen">
                             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                               <polyline points="3 6 5 6 21 6" />
@@ -429,7 +333,6 @@ export default function UsersManager({ onClose, onRefresh }: UsersManagerProps) 
                   <select value={newUserRole} onChange={(e) => setNewUserRole(e.target.value as any)} className="add-role-select">
                     <option value="admin">Admin</option>
                     <option value="mitarbeiter">Mitarbeiter</option>
-                    <option value="gast">Gast</option>
                   </select>
                 </div>
                 <button className="add-btn" onClick={addUser} disabled={loading || !newUserName.trim() || !newUserEmail.trim()}>
@@ -460,12 +363,24 @@ export default function UsersManager({ onClose, onRefresh }: UsersManagerProps) 
         />
       )}
 
-      {/* Password Modal - displayed here to survive auth state changes */}
+      {confirmReset && (
+        <ConfirmModal
+          title="Neues Passwort erstellen?"
+          message={`"${confirmReset.name}" bekommt ein neues temporäres Passwort. Das alte Passwort funktioniert danach nicht mehr.`}
+          confirmText="Neues Passwort"
+          cancelText="Abbrechen"
+          onConfirm={() => resetPassword(confirmReset)}
+          onCancel={() => setConfirmReset(null)}
+        />
+      )}
+
+      {/* Shows the temporary password once */}
       {showPasswordModal && passwordData && (
         <PasswordModal
           userName={passwordData.name}
           userEmail={passwordData.email}
           tempPassword={passwordData.password}
+          title={passwordData.title}
           onClose={() => {
             setShowPasswordModal(false);
             setPasswordData(null);

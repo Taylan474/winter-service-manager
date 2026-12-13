@@ -2,6 +2,7 @@
 
 .overview-page {
   min-height: 100vh;
+  min-height: 100dvh;
   background: #1a1a1a;
   color: #fff;
   padding: calc(env(safe-area-inset-top, 0px) + 1rem) 1rem calc(env(safe-area-inset-bottom, 0px) + 2rem);

@@ -2,6 +2,7 @@
 
 .billing-page {
   min-height: 100vh;
+  min-height: 100dvh;
   background: #1a1a1a;
   padding: 1.5rem;
 }

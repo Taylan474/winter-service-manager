@@ -6,12 +6,12 @@ import { fetchCitiesWithCache, fetchUserRoleWithCache, invalidateCityCaches } fr
 import CityManager from "../components/CityManager";
 import UsersManager from "../components/UsersManager";
 import ProfileModal from "../components/ProfileModal";
-import SuccessModal from "../components/SuccessModal";
+import ConfirmModal from "../components/ConfirmModal";
 import Footer from "../components/Footer";
 import "../styles/cities.css";
 import { toLocalDateString } from "../lib/date-utils";
 
-type UserRole = "admin" | "mitarbeiter" | "gast" | null;
+type UserRole = "admin" | "mitarbeiter" | null;
 
 type CitiesProps = {
   role: UserRole;
@@ -21,7 +21,7 @@ type CitiesProps = {
 
 
 // Main page with all cities and header elements.
-// View changes based on user role (Admin, Worker, Guest).
+// View changes based on user role (Admin, Worker).
 export default function Cities({ role: parentRole, user, onLogout }: CitiesProps) {
   const navigate = useNavigate();
   const [cities, setCities] = useState<any[]>([]);
@@ -29,7 +29,7 @@ export default function Cities({ role: parentRole, user, onLogout }: CitiesProps
   const [showManager, setShowManager] = useState(false);
   const [showUsersManager, setShowUsersManager] = useState(false);
   const [showProfileModal, setShowProfileModal] = useState(false);
-  const [showWelcomeModal, setShowWelcomeModal] = useState(false);
+  const [confirmLogout, setConfirmLogout] = useState(false);
   const [role, setRole] = useState<UserRole>(parentRole);
   const [isLoadingRole, setIsLoadingRole] = useState(true);
 
@@ -128,13 +128,6 @@ export default function Cities({ role: parentRole, user, onLogout }: CitiesProps
     };
     
     loadData();
-
-    const shouldShowWelcome = localStorage.getItem('showWelcomeModal');
-    
-    if (shouldShowWelcome === 'true') {
-      setShowWelcomeModal(true);
-      localStorage.removeItem('showWelcomeModal');
-    }
   }, [user?.id, fetchCities, fetchUserRole]);
 
   // React to changes in parentRole (e.g. when Admin changes the role)
@@ -146,14 +139,14 @@ export default function Cities({ role: parentRole, user, onLogout }: CitiesProps
 
   // Fetch city stats when cities are loaded
   useEffect(() => {
-    if (cities.length > 0 && role !== "gast") {
+    if (cities.length > 0 && role) {
       fetchCityStats();
     }
   }, [cities, role, fetchCityStats]);
 
   // Listen for real-time status updates to refresh stats
   useEffect(() => {
-    if (role === "gast") return;
+    if (!role) return;
     
     const channel = supabase
       .channel("status-changes-home")
@@ -214,18 +207,18 @@ export default function Cities({ role: parentRole, user, onLogout }: CitiesProps
     };
   }, [user?.id]);
 
-  const handleCloseWelcomeModal = () => {
-    setShowWelcomeModal(false);
-  };
-
   return (
     <div className="cities-page">
-      {/* Welcome Modal */}
-      {showWelcomeModal && (
-        <SuccessModal
-          title="Registrierung erfolgreich!"
-          message="Willkommen! Dein Account wurde erfolgreich erstellt. Du bist momentan als Gast angemeldet. Bitte kontaktiere einen Administrator, um deine Berechtigung zu erhöhen."
-          onClose={handleCloseWelcomeModal}
+      {confirmLogout && (
+        <ConfirmModal
+          title="Abmelden?"
+          message="Möchtest du dich wirklich abmelden? Danach musst du dich mit E-Mail und Passwort neu anmelden."
+          confirmText="Abmelden"
+          onConfirm={() => {
+            setConfirmLogout(false);
+            onLogout();
+          }}
+          onCancel={() => setConfirmLogout(false)}
         />
       )}
 
@@ -236,19 +229,19 @@ export default function Cities({ role: parentRole, user, onLogout }: CitiesProps
             display: 'flex', 
             justifyContent: 'center', 
             alignItems: 'center', 
-            height: '100vh',
+            height: '100dvh',
             flexDirection: 'column',
             gap: '1rem'
           }}>
             <div className="spinner" style={{
               width: '40px',
               height: '40px',
-              border: '4px solid #f3f3f3',
-              borderTop: '4px solid #3498db',
+              border: '4px solid #333',
+              borderTop: '4px solid #646cff',
               borderRadius: '50%',
               animation: 'spin 1s linear infinite'
             }}></div>
-            <p style={{ color: '#666' }}>Lade Berechtigungen...</p>
+            <p style={{ color: '#aaa' }}>Lade Berechtigungen...</p>
           </div>
         ) : (
           <>
@@ -275,7 +268,7 @@ export default function Cities({ role: parentRole, user, onLogout }: CitiesProps
               <div className="header-right">
                 <div className="action-buttons">
                   {/* My Hours - Visible for Admin & Worker */}
-                  {role !== "gast" && (
+                  {role && (
                     <button 
                       onClick={() => navigate('/meine-stunden')} 
                       className="header-btn work-hours-btn"
@@ -313,7 +306,7 @@ export default function Cities({ role: parentRole, user, onLogout }: CitiesProps
                         </svg>
                         <span>Tagesübersicht</span>
                       </button>
-                      <button onClick={() => setShowUsersManager(true)} className="header-btn manage-btn">
+                      <button onClick={() => setShowUsersManager(true)} className="header-btn manage-btn" title="Mitarbeiter verwalten">
                         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                           <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
                           <circle cx="9" cy="7" r="4" />
@@ -322,7 +315,7 @@ export default function Cities({ role: parentRole, user, onLogout }: CitiesProps
                         </svg>
                         <span>Mitarbeiter</span>
                       </button>
-                      <button onClick={() => setShowManager(true)} className="header-btn manage-btn">
+                      <button onClick={() => setShowManager(true)} className="header-btn manage-btn" title="Städte verwalten">
                         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                           <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
                           <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
@@ -340,7 +333,7 @@ export default function Cities({ role: parentRole, user, onLogout }: CitiesProps
                   )}
                 </div>
 
-                <button onClick={onLogout} className="header-btn logout-btn">
+                <button onClick={() => setConfirmLogout(true)} className="header-btn logout-btn" title="Abmelden">
                   <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                     <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
                     <polyline points="16 17 21 12 16 7" />
@@ -351,33 +344,6 @@ export default function Cities({ role: parentRole, user, onLogout }: CitiesProps
               </div>
             </div>
 
-            {/* Guest restriction */}
-            {role === "gast" ? (
-              <div className="guest-restriction">
-                <div className="guest-restriction-content">
-                  <svg className="guest-icon" width="64" height="64" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                    <circle cx="12" cy="12" r="10" />
-                    <path d="M12 16v-4" />
-                    <path d="M12 8h.01" />
-                  </svg>
-                  <h2>Eingeschränkter Zugriff</h2>
-                  <p>Sie sind als Gast angemeldet und haben keinen Zugriff auf die Winterdienst-Verwaltung.</p>
-                  <p>Bitte wenden Sie sich an einen Administrator, um Ihre Berechtigung auf "Mitarbeiter" zu erhöhen.</p>
-                  
-                  {/* Guests see cities but cannot click them */}
-                  <div className="guest-cities-preview">
-                    <h3>Verfügbare Städte:</h3>
-                    <div className="guest-cities-list">
-                      {cities.map((city) => (
-                        <div key={city.id} className="guest-city-item">
-                          {city.name}
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-              </div>
-            ) : (
             <>
               <button className="map-open-btn" onClick={() => navigate('/karte')}>
                 <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -442,7 +408,6 @@ export default function Cities({ role: parentRole, user, onLogout }: CitiesProps
                 )}
               </div>
             </>
-            )}
 
             {showManager && (
               <CityManager cities={cities} onClose={() => setShowManager(false)} onRefresh={refreshCities} />

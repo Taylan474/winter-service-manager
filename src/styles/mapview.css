@@ -666,6 +666,12 @@
   font-family: inherit;
 }
 
+.map-stat.undo-round {
+  color: #fbbf24;
+  cursor: pointer;
+  font-family: inherit;
+}
+
 /* Team + "Mit Zeit erfassen" under the one-tap "Abhaken" button */
 .map-quick-meta {
   display: flex;

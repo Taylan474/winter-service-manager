@@ -1,26 +1,19 @@
-import { useEffect, useState, useMemo } from "react";
+import { useState, useMemo } from "react";
 import { supabase } from "../lib/supabase";
 import { formatTimestamp } from "../lib/locale-config";
 import { FEATURE_FLAGS } from "../lib/company-config";
-import AlertModal from "./AlertModal";
+import ConfirmModal from "./ConfirmModal";
 import TeamCompletionModal from "./TeamCompletionModal";
 import "../styles/streetrow.css";
 import { toLocalDateString } from "../lib/date-utils";
 import { safeWrite } from "../lib/safe-write";
-import { quickMarkDone } from "../lib/street-status";
+import { quickMarkDone, startNewRounds, undoNewRound } from "../lib/street-status";
+import { notify } from "../lib/notify";
 import { loadTeam } from "../lib/team-memory";
+import { useStreetDay, DEFAULT_DAY_STATUS } from "../lib/street-day";
 
 type StreetStatus = "offen" | "auf_dem_weg" | "erledigt";
-type UserRole = "admin" | "mitarbeiter" | "gast" | null;
-
-interface StatusEntry {
-  id: string;
-  round_number: number;
-  status: StreetStatus;
-  started_at: string | null;
-  finished_at: string | null;
-  assigned_users: string[];
-}
+type UserRole = "admin" | "mitarbeiter" | null;
 
 interface StreetRowProps {
   street: {
@@ -29,7 +22,6 @@ interface StreetRowProps {
     isBG?: boolean;
   };
   role: UserRole;
-  selectedDate: Date;
   reorderMode?: boolean;
   position?: number;
   canMoveUp?: boolean;
@@ -40,11 +32,12 @@ interface StreetRowProps {
 }
 
 // Component to display individual streets in the list and change their status
-// Supports multiple rounds per day (when it snows multiple times)
+// Supports multiple rounds per day (when it snows multiple times).
+// Data (status, history, users) comes from the page via StreetDayContext:
+// one request + one realtime channel for all rows instead of one per row.
 export default function StreetRow({ 
   street, 
   role, 
-  selectedDate,
   reorderMode,
   position,
   canMoveUp,
@@ -53,19 +46,25 @@ export default function StreetRow({
   onMoveDown,
   disabled = false
 }: StreetRowProps) {
-  const [status, setStatus] = useState<StreetStatus | null>(null);
-  const [users, setUsers] = useState<{ id: string; name: string }[]>([]);
-  const [assignedUsers, setAssignedUsers] = useState<string[]>([]);
-  const [currentUserId, setCurrentUserId] = useState<string | null>(null);
-  const [startedAt, setStartedAt] = useState<string | null>(null);
-  const [finishedAt, setFinishedAt] = useState<string | null>(null);
-  const [currentRound, setCurrentRound] = useState<number>(1);
-  const [statusHistory, setStatusHistory] = useState<StatusEntry[]>([]);
-  const [showHistory, setShowHistory] = useState(false);
-  const [alertModal, setAlertModal] = useState<{ show: boolean; message: string }>({ show: false, message: "" });
-  const [showTeamCompletionModal, setShowTeamCompletionModal] = useState(false);
+  const day = useStreetDay();
+  const { dateString, currentUserId, users } = day;
+  const row = day.statuses.get(street.id) ?? DEFAULT_DAY_STATUS;
+  // Not loaded yet -> "Lädt..."; no row in the DB -> "offen" (rows are created on the first change)
+  const status: StreetStatus | null = day.loaded ? row.status : null;
+  const assignedUsers = row.assigned_users;
+  const startedAt = row.started_at;
+  const finishedAt = row.finished_at;
+  const currentRound = row.current_round;
+  const statusHistory = day.history.get(street.id) ?? [];
 
-  const dateString = toLocalDateString(selectedDate);
+  const [showHistory, setShowHistory] = useState(false);
+  const [showTeamCompletionModal, setShowTeamCompletionModal] = useState(false);
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [confirmNewRound, setConfirmNewRound] = useState(false);
+  const [confirmUndoRound, setConfirmUndoRound] = useState(false);
+
+  const canEdit = role !== null && !!currentUserId;
+  const patch = (p: Parameters<typeof day.patchStatus>[1]) => day.patchStatus(street.id, p);
 
   // Derive user names from IDs using useMemo - no flickering!
   const assignedUserNames = useMemo(() => {
@@ -74,167 +73,7 @@ export default function StreetRow({
       .filter(Boolean) as string[];
   }, [assignedUsers, users]);
 
-  // Load current user on component mount
-  useEffect(() => {
-    const getCurrentUser = async () => {
-      const { data } = await supabase.auth.getUser();
-      if (data.user) setCurrentUserId(data.user.id);
-    };
-    getCurrentUser();
-  }, []);
-
-  // Load all available users
-  useEffect(() => {
-    const fetchUsers = async () => {
-      const { data } = await supabase.from("users").select("id, name");
-      setUsers(data ?? []);
-    };
-    fetchUsers();
-  }, []);
-
-  // Load status for this street for the selected day
-  useEffect(() => {
-    const fetchStatus = async () => {
-      const { data } = await supabase
-        .from("daily_street_status")
-        .select("*")
-        .eq("street_id", street.id)
-        .eq("date", dateString)
-        .single();
-
-      if (!data) {
-        const { data: inserted } = await supabase
-          .from("daily_street_status")
-          .insert({
-            street_id: street.id,
-            date: dateString,
-            status: "offen",
-            assigned_users: [],
-            current_round: 1,
-            total_rounds: 1,
-          })
-          .select("*")
-          .single();
-
-        if (inserted) {
-          setStatus(inserted.status as StreetStatus);
-          setAssignedUsers(inserted.assigned_users ?? []);
-          setStartedAt(inserted.started_at);
-          setFinishedAt(inserted.finished_at);
-          setCurrentRound(inserted.current_round ?? 1);
-        }
-        return;
-      }
-
-      setStatus(data.status as StreetStatus);
-      setAssignedUsers(data.assigned_users ?? []);
-      setStartedAt(data.started_at);
-      setFinishedAt(data.finished_at);
-      setCurrentRound(data.current_round ?? 1);
-    };
-
-    const fetchHistory = async () => {
-      const { data } = await supabase
-        .from("street_status_entries")
-        .select("*")
-        .eq("street_id", street.id)
-        .eq("date", dateString)
-        .order("round_number", { ascending: true });
-
-      if (data) {
-        setStatusHistory(data as StatusEntry[]);
-      }
-    };
-
-    fetchStatus();
-    fetchHistory();
-  }, [street.id, dateString]);
-
-  // Listen for realtime updates for this street (when others change)
-  useEffect(() => {
-    // Create a unique channel name for this street/date combination
-    const channelName = `street-status-${street.id}-${dateString}`;
-    
-    const channel = supabase
-      .channel(channelName, {
-        config: {
-          broadcast: { self: true },
-          presence: { key: '' },
-        },
-      })
-      .on(
-        "postgres_changes",
-        { 
-          event: "*", 
-          schema: "public", 
-          table: "daily_street_status",
-          filter: `street_id=eq.${street.id}`
-        },
-        async (payload: any) => {
-          console.log("[Realtime] daily_street_status change:", payload.eventType, payload);
-          
-          // Handle different event types
-          if (payload.eventType === 'DELETE') {
-            // Reset to default state on delete
-            setStatus("offen");
-            setAssignedUsers([]);
-            setStartedAt(null);
-            setFinishedAt(null);
-            setCurrentRound(1);
-            return;
-          }
-          
-          const updated = payload.new;
-          if (!updated || updated.date !== dateString) return;
-          
-          // Apply the update from realtime payload
-          setStatus(updated.status as StreetStatus);
-          setAssignedUsers(updated.assigned_users ?? []);
-          setStartedAt(updated.started_at);
-          setFinishedAt(updated.finished_at);
-          setCurrentRound(updated.current_round ?? 1);
-        }
-      )
-      .on(
-        "postgres_changes",
-        { 
-          event: "*", 
-          schema: "public", 
-          table: "street_status_entries",
-          filter: `street_id=eq.${street.id}`
-        },
-        async (payload: any) => {
-          console.log("[Realtime] street_status_entries change:", payload.eventType, payload);
-          const updated = payload.new;
-          if (!updated || updated.date !== dateString) return;
-          
-          // Refetch history to get complete list
-          const { data } = await supabase
-            .from("street_status_entries")
-            .select("*")
-            .eq("street_id", street.id)
-            .eq("date", dateString)
-            .order("round_number", { ascending: true });
-
-          if (data) {
-            setStatusHistory(data as StatusEntry[]);
-          }
-        }
-      )
-      .subscribe((status, err) => {
-        if (err) {
-          console.error(`[Realtime] Channel ${channelName} error:`, err);
-        } else {
-          console.log(`[Realtime] Channel ${channelName} status:`, status);
-        }
-      });
-
-    return () => {
-      supabase.removeChannel(channel);
-    };
-  }, [street.id, dateString, users]);
-// Save street status in the database
-  
+  // Save street status in the database
   const saveStreetStatus = async (
     newStatus: StreetStatus,
     newAssignedUsers: string[]
@@ -258,24 +97,20 @@ export default function StreetRow({
     if (newStatus === "auf_dem_weg" && status === "offen") {
       updateData.started_at = now;
       newStartedAt = now;
-      setStartedAt(now);
     }
     
     if (newStatus === "erledigt") {
       if (status === "offen") {
         updateData.started_at = now;
         newStartedAt = now;
-        setStartedAt(now);
         
         if (!newAssignedUsers.includes(currentUserId)) {
           updateData.assigned_users = [...newAssignedUsers, currentUserId];
-          setAssignedUsers(updateData.assigned_users);
         }
       }
       
       updateData.finished_at = now;
       newFinishedAt = now;
-      setFinishedAt(now);
     }
     
     if (newStatus === "offen") {
@@ -284,11 +119,17 @@ export default function StreetRow({
       updateData.assigned_users = [];
       newStartedAt = null;
       newFinishedAt = null;
-      setStartedAt(null);
-      setFinishedAt(null);
-      setAssignedUsers([]);
-      
-      // Auto-delete work log for this street/date/user when returning to offen
+    }
+
+    patch({
+      status: newStatus,
+      assigned_users: updateData.assigned_users,
+      started_at: newStartedAt,
+      finished_at: newFinishedAt,
+    });
+
+    if (newStatus === "offen") {
+      // Back to "offen": remove MY work log for this street/day (confirmed by the user before)
       await safeWrite(`Status von ${street.name}`, () => supabase
         .from("work_logs")
         .delete()
@@ -321,67 +162,62 @@ export default function StreetRow({
       .upsert(entryData, { onConflict: "street_id,date,round_number" }));
   };
 
-  // Start new round (when it snows again)
+  // Start new round (when it snows again) - same logic as the Gebiet / map buttons
   const startNewRound = async () => {
-    if (role === "gast" || !currentUserId) {
-      setAlertModal({ show: true, message: "Sie haben keine Berechtigung dazu." });
-      return;
-    }
-
-    const now = new Date().toISOString();
-    const newRoundNumber = currentRound + 1;
-
-    // Insert new entry for this round
-    await safeWrite(`Status von ${street.name}`, () => supabase
-      .from("street_status_entries")
-      .insert({
-        street_id: street.id,
-        date: dateString,
-        round_number: newRoundNumber,
+    setConfirmNewRound(false);
+    if (!canEdit || !currentUserId) return;
+    const changed = await startNewRounds([street.id], dateString, currentUserId);
+    if (changed.length > 0) {
+      patch({
         status: "offen",
-        changed_by: currentUserId,
-      }));
-
-    // Update daily status
-    await safeWrite(`Status von ${street.name}`, () => supabase
-      .from("daily_street_status")
-      .update({
-        status: "offen",
-        current_round: newRoundNumber,
-        total_rounds: newRoundNumber,
+        current_round: currentRound + 1,
         started_at: null,
         finished_at: null,
         assigned_users: [],
-        changed_by: currentUserId,
-        updated_at: now,
-      })
-      .eq("street_id", street.id)
-      .eq("date", dateString));
+      });
+    }
+  };
 
-    // Update local state
-    setCurrentRound(newRoundNumber);
-    setStatus("offen");
-    setStartedAt(null);
-    setFinishedAt(null);
-    setAssignedUsers([]);
+  // "Neue Runde" by mistake: back to the previous round (only while still "offen")
+  const undoRound = async () => {
+    setConfirmUndoRound(false);
+    if (!canEdit) return;
+    const err = await undoNewRound(street.id, dateString);
+    if (err) {
+      notify(`Rückgängig nicht möglich: ${err}`, "error");
+      return;
+    }
+    const prev = statusHistory.find((e) => e.round_number === currentRound - 1);
+    patch({
+      status: prev?.status ?? "erledigt",
+      started_at: prev?.started_at ?? null,
+      finished_at: prev?.finished_at ?? null,
+      assigned_users: prev?.assigned_users ?? [],
+      current_round: currentRound - 1,
+    });
+    notify(`Runde ${currentRound} zurückgenommen`, "success");
   };
 
   // One tap: "erledigt" with today's team, no work log and no popup
   const quickDone = async () => {
-    if (role === "gast" || !currentUserId) return;
+    if (!canEdit || !currentUserId) return;
     const teams = await quickMarkDone([street.id], dateString, loadTeam(dateString, currentUserId), currentUserId);
-    setStatus("erledigt");
-    setFinishedAt(dateString === toLocalDateString(new Date()) ? new Date().toISOString() : null);
-    setAssignedUsers(teams.get(street.id) ?? [currentUserId]);
+    patch({
+      status: "erledigt",
+      finished_at: dateString === toLocalDateString(new Date()) ? new Date().toISOString() : null,
+      assigned_users: teams.get(street.id) ?? [currentUserId],
+    });
   };
 
   const updateStatus = (newStatus: StreetStatus) => {
-    if (role === "gast") {
-      setAlertModal({ show: true, message: "Sie haben keine Berechtigung, den Status zu ändern." });
+    if (!canEdit) return;
+
+    // Going back to "offen" deletes my work time for this street -> ask first
+    if (newStatus === "offen" && status !== "offen") {
+      setConfirmOpen(true);
       return;
     }
 
-    setStatus(newStatus);
     saveStreetStatus(newStatus, assignedUsers);
 
     // Show team completion modal when marking as completed
@@ -391,16 +227,13 @@ export default function StreetRow({
   };
 
   const toggleUser = (userId: string) => {
-    if (role === "gast") {
-      setAlertModal({ show: true, message: "Sie haben keine Berechtigung, Mitarbeiter zuzuweisen." });
-      return;
-    }
+    if (!canEdit) return;
 
     const newAssignedUsers = assignedUsers.includes(userId)
       ? assignedUsers.filter((id) => id !== userId)
       : [...assignedUsers, userId];
 
-    setAssignedUsers(newAssignedUsers);
+    patch({ assigned_users: newAssignedUsers });
 
     if (status !== null) {
       saveStreetStatus(status, newAssignedUsers);
@@ -495,36 +328,41 @@ export default function StreetRow({
               <select
                 value={status}
                 onChange={(e) => updateStatus(e.target.value as StreetStatus)}
-                className={`status-select status-${status} ${role === "gast" || disabled ? "disabled" : ""}`}
-                disabled={role === "gast" || disabled}
+                className={`status-select status-${status} ${!canEdit || disabled ? "disabled" : ""}`}
+                disabled={!canEdit || disabled}
+                aria-label={`Status von ${street.name}`}
               >
                 <option value="offen">Offen</option>
                 <option value="auf_dem_weg">Auf dem Weg</option>
-                <option value="erledigt">Erledigt</option>
+                {/* Choosing it opens the time entry; once done it is just "Erledigt" */}
+                <option value="erledigt">{status === "erledigt" ? "Erledigt" : "Erledigt + Zeit"}</option>
               </select>
               <div className="status-icon">{getStatusIcon(status)}</div>
             </div>
             
             {/* One-tap done (no time, no popup) */}
-            {status !== "erledigt" && role !== "gast" && !disabled && (
+            {status !== "erledigt" && canEdit && !disabled && (
               <button
                 className="quick-done-btn"
                 onClick={quickDone}
-                title="Abhaken – als erledigt markieren, ohne Arbeitszeit (Team von heute)"
-                aria-label="Abhaken"
+                title="Als erledigt markieren, ohne Arbeitszeit (Team von heute). Stunden später unter „Meine Stunden“ eintragen."
+                aria-label="Erledigt ohne Zeit"
               >
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3">
                   <polyline points="20 6 9 17 4 12" />
                 </svg>
-                Abhaken
+                <span className="quick-done-label">
+                  Erledigt
+                  <small>ohne Zeit</small>
+                </span>
               </button>
             )}
 
             {/* Button for new round when status is done */}
-            {status === "erledigt" && role !== "gast" && !disabled && (
+            {status === "erledigt" && canEdit && !disabled && (
               <button 
                 className="new-round-btn"
-                onClick={startNewRound}
+                onClick={() => setConfirmNewRound(true)}
                 title="Neue Runde starten (z.B. wenn es nochmal schneit)"
               >
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -532,6 +370,21 @@ export default function StreetRow({
                   <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10" />
                 </svg>
                 Neue Runde
+              </button>
+            )}
+
+            {/* Undo an accidental "Neue Runde" (new round not worked on yet) */}
+            {status === "offen" && currentRound > 1 && canEdit && !disabled && (
+              <button
+                className="undo-round-btn"
+                onClick={() => setConfirmUndoRound(true)}
+                title={`Neue Runde rückgängig machen – zurück zu Runde ${currentRound - 1}`}
+              >
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <path d="M3 7v6h6" />
+                  <path d="M21 17a9 9 0 0 0-15-6.7L3 13" />
+                </svg>
+                Runde zurücknehmen
               </button>
             )}
           </div>
@@ -626,12 +479,12 @@ export default function StreetRow({
           </div>
           <div className="users-list">
             {users.map((user) => (
-              <label key={user.id} className={`user-checkbox ${role === "gast" ? "disabled" : ""}`}>
+              <label key={user.id} className={`user-checkbox ${!canEdit ? "disabled" : ""}`}>
                 <input
                   type="checkbox"
                   checked={assignedUsers.includes(user.id)}
                   onChange={() => toggleUser(user.id)}
-                  disabled={role === "gast"}
+                  disabled={!canEdit}
                 />
                 <span className="user-name">{user.name}</span>
                 {assignedUsers.includes(user.id) && (
@@ -645,12 +498,38 @@ export default function StreetRow({
         </div>
       )}
 
-      {alertModal.show && (
-        <AlertModal
-          title="Keine Berechtigung"
-          message={alertModal.message}
-          type="warning"
-          onClose={() => setAlertModal({ show: false, message: "" })}
+      {confirmOpen && (
+        <ConfirmModal
+          title="Wieder auf offen setzen?"
+          message={`„${street.name}“ wird wieder auf offen gesetzt.\n\nDeine eingetragene Arbeitszeit für diese Straße an diesem Tag wird dabei gelöscht.`}
+          confirmText="Auf offen setzen"
+          cancelText="Abbrechen"
+          danger
+          onConfirm={() => {
+            setConfirmOpen(false);
+            saveStreetStatus("offen", assignedUsers);
+          }}
+          onCancel={() => setConfirmOpen(false)}
+        />
+      )}
+
+      {confirmUndoRound && (
+        <ConfirmModal
+          title="Neue Runde rückgängig machen?"
+          message={`„${street.name}“ geht zurück zu Runde ${currentRound - 1} – mit dem Status, den Zeiten und dem Team von vorher. Runde ${currentRound} wird gelöscht.`}
+          confirmText="Rückgängig machen"
+          onConfirm={undoRound}
+          onCancel={() => setConfirmUndoRound(false)}
+        />
+      )}
+
+      {confirmNewRound && (
+        <ConfirmModal
+          title="Neue Runde starten?"
+          message={`„${street.name}“ wird wieder auf offen gesetzt (z.B. weil es nochmal geschneit hat). Die bisherige Runde und Arbeitszeit bleiben erhalten.`}
+          confirmText="Neue Runde"
+          onConfirm={startNewRound}
+          onCancel={() => setConfirmNewRound(false)}
         />
       )}
 
@@ -660,6 +539,7 @@ export default function StreetRow({
           date={dateString}
           currentUserId={currentUserId}
           preSelectedUsers={assignedUsers}
+          closeLabel="Ohne Arbeitszeit schließen"
           onClose={() => setShowTeamCompletionModal(false)}
           onSuccess={async (streetTimes) => {
             setShowTeamCompletionModal(false);
@@ -673,8 +553,7 @@ export default function StreetRow({
             const endTimestamp = new Date(`${dateString}T${times.endTime}:00`).toISOString();
             
             // Update local state immediately
-            setStartedAt(startTimestamp);
-            setFinishedAt(endTimestamp);
+            patch({ started_at: startTimestamp, finished_at: endTimestamp });
             
             // Update database
             await safeWrite(`Status von ${street.name}`, () => supabase

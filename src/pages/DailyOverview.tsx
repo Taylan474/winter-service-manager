@@ -9,7 +9,7 @@ import { COMPANY_CONFIG } from "../lib/company-config";
 import type { StreetStatus } from "../lib/street-status";
 import "../styles/daily-overview.css";
 
-type UserRole = "admin" | "mitarbeiter" | "gast" | null;
+type UserRole = "admin" | "mitarbeiter" | null;
 
 interface Props {
   role: UserRole;

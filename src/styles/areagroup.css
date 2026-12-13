@@ -439,3 +439,61 @@
 .area-new-round-btn:hover {
   background: rgba(100, 108, 255, 0.2);
 }
+
+/* ---- Touch targets (gloves): at least 44px high ---- */
+.area-new-round-btn {
+  min-height: 40px;
+  padding: 0.45rem 0.85rem;
+}
+
+.reorder-mode-btn,
+.manage-streets-btn {
+  min-height: 44px;
+}
+
+.area-checkbox {
+  min-width: 28px;
+  min-height: 28px;
+}
+
+/* "Mehrere wählen" inside an opened Gebiet: same orange as the top button */
+.area-multi-btn {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 44px;
+  padding: 0.6rem 1rem;
+  background-color: #2a2a2a;
+  color: #f59e0b;
+  border: 1px solid #f59e0b;
+  border-radius: 8px;
+  cursor: pointer;
+  font-size: 0.85rem;
+  font-weight: 600;
+  transition: all 0.2s;
+}
+
+.area-multi-btn:hover {
+  background-color: rgba(245, 158, 11, 0.15);
+}
+
+/* "Auswahl beenden": filled, like the active top button ("Abbrechen") */
+.area-multi-btn.cancel {
+  background-color: #f59e0b;
+  color: #000;
+}
+
+.area-multi-btn.cancel:hover {
+  background-color: #d97706;
+}
+
+/* "Zurücknehmen (n)" in the Gebiet header */
+.area-undo-round-btn {
+  border-color: rgba(245, 158, 11, 0.5);
+  background: rgba(245, 158, 11, 0.1);
+  color: #fbbf24;
+}
+
+.area-new-round-btn + .area-undo-round-btn {
+  margin-left: 0;
+}

@@ -3,7 +3,7 @@ import StreetRow from "./StreetRow";
 import StreetManager from "./StreetManager";
 import "../styles/areagroup.css";
 
-type UserRole = "admin" | "mitarbeiter" | "gast" | null;
+type UserRole = "admin" | "mitarbeiter" | null;
 
 import type { Street } from "../types/street";
 
@@ -15,7 +15,6 @@ type AreaGroupProps = {
   onStreetAdded?: () => void;
   onMoveStreet?: (streetId: string, direction: "up" | "down", areaStreets: any[]) => void;
   role: UserRole;
-  selectedDate: Date;
   // Multi-select props
   multiSelectMode?: boolean;
   selectedStreetIds?: Set<string>;
@@ -25,6 +24,11 @@ type AreaGroupProps = {
   // "Neue Runde" for the whole Gebiet
   doneCount?: number;
   onNewRound?: () => void;
+  // Undo an accidental "Neue Runde" for the whole Gebiet
+  undoCount?: number;
+  onUndoRound?: () => void;
+  // Start / end multi-select from inside the Gebiet (no scrolling back up)
+  onToggleMultiSelect?: () => void;
 };
 
 
@@ -37,7 +41,6 @@ export default function AreaGroup({
   onStreetAdded,
   onMoveStreet,
   role,
-  selectedDate,
   multiSelectMode = false,
   selectedStreetIds = new Set(),
   onToggleStreetSelection,
@@ -45,6 +48,9 @@ export default function AreaGroup({
   onDeselectAllInArea,
   doneCount = 0,
   onNewRound,
+  undoCount = 0,
+  onUndoRound,
+  onToggleMultiSelect,
 }: AreaGroupProps) {
   const [open, setOpen] = useState(false);
   const [showStreetManager, setShowStreetManager] = useState(false);
@@ -106,7 +112,7 @@ export default function AreaGroup({
           </svg>
           <h3>{area.name}</h3>
         </div>
-        {role !== "gast" && onNewRound && doneCount > 0 && !multiSelectMode && (
+        {role && onNewRound && doneCount > 0 && !multiSelectMode && (
           <button
             className="area-new-round-btn"
             onClick={(e) => {
@@ -120,6 +126,22 @@ export default function AreaGroup({
               <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10" />
             </svg>
             Neue Runde ({doneCount})
+          </button>
+        )}
+        {role && onUndoRound && undoCount > 0 && !multiSelectMode && (
+          <button
+            className="area-new-round-btn area-undo-round-btn"
+            onClick={(e) => {
+              e.stopPropagation();
+              onUndoRound();
+            }}
+            title="Versehentlich gestartete neue Runde für dieses Gebiet zurücknehmen"
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <path d="M3 7v6h6" />
+              <path d="M21 17a9 9 0 0 0-15-6.7L3 13" />
+            </svg>
+            Zurücknehmen ({undoCount})
           </button>
         )}
         <span className="street-count">
@@ -179,8 +201,55 @@ export default function AreaGroup({
           ) : (
             <>
               <div className="area-actions">
+                {/* Multi-select right here, so nobody has to scroll back up */}
+                {role && onToggleMultiSelect && !multiSelectMode && (
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setReorderMode(false);
+                      onToggleMultiSelect();
+                    }}
+                    className="area-multi-btn"
+                  >
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                      <rect x="3" y="3" width="7" height="7" rx="1" />
+                      <rect x="14" y="3" width="7" height="7" rx="1" />
+                      <rect x="3" y="14" width="7" height="7" rx="1" />
+                      <rect x="14" y="14" width="7" height="7" rx="1" />
+                    </svg>
+                    Mehrere wählen
+                  </button>
+                )}
+                {multiSelectMode && (
+                  <>
+                    <button
+                      onClick={handleAreaCheckboxClick}
+                      className="area-multi-btn"
+                    >
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                        <polyline points="20 6 9 17 4 12" />
+                      </svg>
+                      {allSelected ? "Gebiet abwählen" : `Alle ${streets.length} wählen`}
+                    </button>
+                    {onToggleMultiSelect && (
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onToggleMultiSelect();
+                        }}
+                        className="area-multi-btn cancel"
+                      >
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                          <line x1="18" y1="6" x2="6" y2="18" />
+                          <line x1="6" y1="6" x2="18" y2="18" />
+                        </svg>
+                        Auswahl beenden
+                      </button>
+                    )}
+                  </>
+                )}
                 {/* Reorder button for all users */}
-                {streets.length > 1 && (
+                {streets.length > 1 && !multiSelectMode && (
                   <button
                     onClick={(e) => {
                       e.stopPropagation();
@@ -206,7 +275,7 @@ export default function AreaGroup({
                   </button>
                 )}
                 {/* Only admin can manage streets */}
-                {role === "admin" && (
+                {role === "admin" && !multiSelectMode && (
                   <button
                     onClick={(e) => {
                       e.stopPropagation();
@@ -248,7 +317,6 @@ export default function AreaGroup({
                     <StreetRow 
                       street={street} 
                       role={role}
-                      selectedDate={selectedDate}
                       reorderMode={reorderMode && !multiSelectMode}
                       position={index + 1}
                       canMoveUp={index > 0}

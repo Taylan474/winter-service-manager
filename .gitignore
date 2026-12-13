@@ -77,3 +77,6 @@ scripts/replace-with-demo-data.mjs
 scripts/insert-hof-data.sql
 # Private data (customer addresses, coordinates) - never commit
 private/
+
+# Supabase CLI temp files (project ref, pooler host)
+supabase/.temp/

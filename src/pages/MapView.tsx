@@ -8,6 +8,8 @@ import {
   markStreetsDone,
   quickMarkDone,
   resetStreetToOpen,
+  undoNewRound,
+  undoNewRounds,
   startNewRounds,
   toDateString,
   type StreetStatus,
@@ -19,7 +21,7 @@ import BatchStartModal from "../components/BatchStartModal";
 import ConfirmModal from "../components/ConfirmModal";
 import "../styles/mapview.css";
 
-type UserRole = "admin" | "mitarbeiter" | "gast" | null;
+type UserRole = "admin" | "mitarbeiter" | null;
 
 interface MapViewProps {
   role: UserRole;
@@ -46,6 +48,7 @@ interface MapStreet {
 interface StatusInfo {
   status: StreetStatus;
   assignedUsers: string[];
+  currentRound?: number;
 }
 
 interface UserPosition {
@@ -173,11 +176,15 @@ export default function MapView({ role, user }: MapViewProps) {
 
   // Multi-select: tap several pins, then one action for all of them
   const [multiMode, setMultiMode] = useState(false);
+  const [confirmUndoRoundId, setConfirmUndoRoundId] = useState<string | null>(null);
   const [pickedIds, setPickedIds] = useState<Set<string>>(new Set());
   const [batchModal, setBatchModal] = useState<"done" | "start" | null>(null);
 
   // "Neue Runde" for the whole city or one Gebiet
   const [showRoundSheet, setShowRoundSheet] = useState(false);
+  // Undo "Neue Runde" for the whole city / one Gebiet / the selection
+  const [showUndoSheet, setShowUndoSheet] = useState(false);
+  const [confirmUndo, setConfirmUndo] = useState<{ label: string; ids: string[] } | null>(null);
   const [confirmRound, setConfirmRound] = useState<{ label: string; ids: string[] } | null>(null);
 
   const fittedCityRef = useRef<string | null>(null);
@@ -273,11 +280,15 @@ export default function MapView({ role, user }: MapViewProps) {
   const fetchStatuses = useCallback(async () => {
     const { data } = await supabase
       .from("daily_street_status")
-      .select("street_id, status, assigned_users")
+      .select("street_id, status, assigned_users, current_round")
       .eq("date", today);
     const next = new Map<string, StatusInfo>();
     (data ?? []).forEach((row) => {
-      next.set(row.street_id, { status: row.status as StreetStatus, assignedUsers: row.assigned_users ?? [] });
+      next.set(row.street_id, {
+        status: row.status as StreetStatus,
+        assignedUsers: row.assigned_users ?? [],
+        currentRound: row.current_round ?? 1,
+      });
     });
     setStatuses(next);
   }, [today]);
@@ -291,13 +302,17 @@ export default function MapView({ role, user }: MapViewProps) {
         "postgres_changes",
         { event: "*", schema: "public", table: "daily_street_status", filter: `date=eq.${today}` },
         (payload) => {
-          const row = payload.new as { street_id?: string; status?: StreetStatus; assigned_users?: string[] };
+          const row = payload.new as { street_id?: string; status?: StreetStatus; assigned_users?: string[]; current_round?: number };
           if (!row?.street_id || !row.status) {
             fetchStatuses();
             return;
           }
           setStatuses((prev) =>
-            new Map(prev).set(row.street_id!, { status: row.status!, assignedUsers: row.assigned_users ?? [] })
+            new Map(prev).set(row.street_id!, {
+              status: row.status!,
+              assignedUsers: row.assigned_users ?? [],
+              currentRound: row.current_round ?? 1,
+            })
           );
         }
       )
@@ -393,6 +408,24 @@ export default function MapView({ role, user }: MapViewProps) {
     return { all: done.map((s) => s.id), areas };
   }, [streets, statusOf, areaNames]);
 
+  // Streets whose new round can be undone (round > 1, still "offen"): whole city + per Gebiet
+  const isUndoable = useCallback(
+    (id: string) => statusOf(id) === "offen" && (statuses.get(id)?.currentRound ?? 1) > 1,
+    [statusOf, statuses]
+  );
+  const undoGroups = useMemo(() => {
+    const list = streets.filter((s) => isUndoable(s.id));
+    const byArea = new Map<string, string[]>();
+    list.forEach((s) => {
+      const key = s.area_id ?? "";
+      byArea.set(key, [...(byArea.get(key) ?? []), s.id]);
+    });
+    const areas = Array.from(byArea.entries())
+      .map(([areaId, ids]) => ({ label: areaNames.get(areaId) || "Ohne Gebiet", ids }))
+      .sort((a, b) => a.label.localeCompare(b.label, "de"));
+    return { all: list.map((s) => s.id), areas };
+  }, [streets, isUndoable, areaNames]);
+
   const selected = streets.find((s) => s.id === selectedId) ?? null;
   const placingStreet = streets.find((s) => s.id === placingId) ?? null;
 
@@ -472,6 +505,18 @@ export default function MapView({ role, user }: MapViewProps) {
     showToast("Punkt entfernt");
   };
 
+  // "Neue Runde" by mistake: back to the previous round (DB function, migration 006)
+  const undoRound = async (streetId: string) => {
+    setConfirmUndoRoundId(null);
+    const err = await undoNewRound(streetId, today);
+    if (err) {
+      showToast("Rückgängig nicht möglich: " + err);
+      return;
+    }
+    await fetchStatuses();
+    showToast("Neue Runde zurückgenommen");
+  };
+
   // Back to "offen" (e.g. "erledigt" pressed by mistake)
   const resetToOpen = async (streetId: string) => {
     setConfirmResetId(null);
@@ -514,7 +559,7 @@ export default function MapView({ role, user }: MapViewProps) {
       return next;
     });
     exitMultiMode();
-    showToast(`✓ ${ids.length} Ort(e) abgehakt`);
+    showToast(`✓ ${ids.length} Ort(e) als erledigt markiert`);
   };
 
   const handleMapClick = (latlng: L.LatLng) => {
@@ -587,7 +632,7 @@ export default function MapView({ role, user }: MapViewProps) {
     setQuickBusy(false);
     setStatuses((prev) => new Map(prev).set(streetId, { status: "erledigt", assignedUsers: teams.get(streetId) ?? team }));
     setSelectedId(null);
-    showToast("✓ Abgehakt");
+    showToast("✓ Erledigt");
   };
 
   const runNewRound = async (ids: string[]) => {
@@ -597,21 +642,28 @@ export default function MapView({ role, user }: MapViewProps) {
     const changed = await startNewRounds(ids, today, user.id);
     setStatuses((prev) => {
       const next = new Map(prev);
-      changed.forEach((id) => next.set(id, { status: "offen", assignedUsers: [] }));
+      changed.forEach((id) =>
+        next.set(id, { status: "offen", assignedUsers: [], currentRound: (prev.get(id)?.currentRound ?? 1) + 1 })
+      );
       return next;
     });
     showToast(`Neue Runde für ${changed.length} Ort(e)`);
   };
 
-  // ---- Render ----
-  if (role === "gast") {
-    return (
-      <div className="map-page map-message">
-        <p>Als Gast hast du keinen Zugriff auf die Karte.</p>
-        <button className="map-btn" onClick={() => navigate("/")}>Zurück</button>
-      </div>
+  const runUndoRounds = async (ids: string[]) => {
+    setConfirmUndo(null);
+    setShowUndoSheet(false);
+    exitMultiMode();
+    const { undone, failed } = await undoNewRounds(ids, today);
+    await fetchStatuses();
+    showToast(
+      failed > 0
+        ? `${undone.length} zurückgenommen, ${failed} nicht möglich`
+        : `Neue Runde für ${undone.length} Ort(e) zurückgenommen`
     );
-  }
+  };
+
+  // ---- Render ----
 
   const selectedStatus = selected ? statusOf(selected.id) : "offen";
   const selectedDistance =
@@ -721,6 +773,11 @@ export default function MapView({ role, user }: MapViewProps) {
           {canChangeStatus && !multiMode && roundGroups.all.length > 0 && (
             <button className="map-stat new-round" onClick={() => { setSelectedId(null); setShowRoundSheet(true); }}>
               ↻ Neue Runde
+            </button>
+          )}
+          {canChangeStatus && !multiMode && undoGroups.all.length > 0 && (
+            <button className="map-stat undo-round" onClick={() => { setSelectedId(null); setShowUndoSheet(true); }}>
+              ↶ Zurücknehmen ({undoGroups.all.length})
             </button>
           )}
           {isAdmin && unplaced.length > 0 && (
@@ -841,14 +898,14 @@ export default function MapView({ role, user }: MapViewProps) {
             <strong>
               {pickedIds.size === 0 ? "Orte auf der Karte antippen" : `${pickedIds.size} ausgewählt`}
             </strong>
-            <button className="map-btn ghost" onClick={exitMultiMode}>Fertig</button>
+            <button className="map-btn ghost" onClick={exitMultiMode}>Auswahl beenden</button>
           </div>
           {pickedIds.size > 0 && (
             <>
               <div className="map-multi-names">{pickedStreets.map((s) => s.name).join(" · ")}</div>
               <div className="map-multi-actions">
                 <button className="map-action done" onClick={quickDonePicked} disabled={quickBusy}>
-                  ✓ Abhaken
+                  ✓ Erledigt (ohne Zeit)
                 </button>
                 <button className="map-action start" onClick={() => setBatchModal("start")}>
                   Auf dem Weg
@@ -859,7 +916,7 @@ export default function MapView({ role, user }: MapViewProps) {
                   👥 Team: <strong>{teamLabel || "Du"}</strong> <span>ändern</span>
                 </button>
                 <button className="map-team-btn" onClick={() => setBatchModal("done")}>
-                  ⏱ Mit Zeit erfassen
+                  ⏱ Erledigt + Zeit
                 </button>
               </div>
               {pickedStreets.some((s) => statusOf(s.id) === "erledigt") && (
@@ -873,6 +930,19 @@ export default function MapView({ role, user }: MapViewProps) {
                   }
                 >
                   ↻ Neue Runde für erledigte ({pickedStreets.filter((s) => statusOf(s.id) === "erledigt").length})
+                </button>
+              )}
+              {pickedStreets.some((s) => isUndoable(s.id)) && (
+                <button
+                  className="map-btn ghost map-multi-round"
+                  onClick={() =>
+                    setConfirmUndo({
+                      label: "der Auswahl",
+                      ids: pickedStreets.filter((s) => isUndoable(s.id)).map((s) => s.id),
+                    })
+                  }
+                >
+                  ↶ Runde zurücknehmen ({pickedStreets.filter((s) => isUndoable(s.id)).length})
                 </button>
               )}
             </>
@@ -950,7 +1020,7 @@ export default function MapView({ role, user }: MapViewProps) {
               )}
               {selectedStatus !== "erledigt" ? (
                 <button className="map-action done" onClick={() => quickDone(selected.id)} disabled={quickBusy}>
-                  ✓ Abhaken
+                  ✓ Erledigt (ohne Zeit)
                 </button>
               ) : (
                 <div className="map-done-info">✓ Heute erledigt</div>
@@ -964,9 +1034,15 @@ export default function MapView({ role, user }: MapViewProps) {
                 👥 Team: <strong>{teamLabel || "Du"}</strong> <span>ändern</span>
               </button>
               <button className="map-team-btn" onClick={() => setShowDoneModal(true)}>
-                ⏱ Mit Zeit erfassen
+                ⏱ Erledigt + Zeit
               </button>
             </div>
+          )}
+
+          {canChangeStatus && selectedStatus === "offen" && (statuses.get(selected.id)?.currentRound ?? 1) > 1 && (
+            <button className="map-btn ghost map-reset-btn" onClick={() => setConfirmUndoRoundId(selected.id)}>
+              ↶ Neue Runde rückgängig
+            </button>
           )}
 
           {canChangeStatus && selectedStatus !== "offen" && (
@@ -1058,6 +1134,64 @@ export default function MapView({ role, user }: MapViewProps) {
             ))}
           </div>
         </div>
+      )}
+
+      {/* "Runde zurücknehmen" chooser: whole city or one Gebiet */}
+      {showUndoSheet && (
+        <div className="map-sheet tall" role="dialog" aria-label="Runde zurücknehmen">
+          <div className="map-sheet-handle" />
+          <div className="map-sheet-header">
+            <div>
+              <h3>↶ Runde zurücknehmen</h3>
+              <div className="map-sheet-meta">Versehentlich gestartete neue Runde rückgängig machen</div>
+            </div>
+            <button className="map-sheet-close" onClick={() => setShowUndoSheet(false)} aria-label="Schließen">
+              <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round">
+                <line x1="18" y1="6" x2="6" y2="18" />
+                <line x1="6" y1="6" x2="18" y2="18" />
+              </svg>
+            </button>
+          </div>
+          <div className="map-unplaced-list">
+            <button
+              className="map-unplaced-item"
+              onClick={() => setConfirmUndo({ label: `ganz ${city?.name ?? ""}`, ids: undoGroups.all })}
+            >
+              <span><strong>Ganze Stadt</strong></span>
+              <small>{undoGroups.all.length} Orte</small>
+            </button>
+            {undoGroups.areas.map((g) => (
+              <button
+                key={g.label}
+                className="map-unplaced-item"
+                onClick={() => setConfirmUndo({ label: `Gebiet "${g.label}"`, ids: g.ids })}
+              >
+                <span>{g.label}</span>
+                <small>{g.ids.length} Orte</small>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {confirmUndo && (
+        <ConfirmModal
+          title="Neue Runde rückgängig machen?"
+          message={`${confirmUndo.ids.length} Orte in ${confirmUndo.label} gehen zurück zur vorherigen Runde – mit Status, Zeiten und Team von vorher. Arbeitszeiten bleiben unverändert.`}
+          confirmText="Rückgängig machen"
+          onConfirm={() => runUndoRounds(confirmUndo.ids)}
+          onCancel={() => setConfirmUndo(null)}
+        />
+      )}
+
+      {confirmUndoRoundId && (
+        <ConfirmModal
+          title="Neue Runde rückgängig machen?"
+          message={`"${streets.find((s) => s.id === confirmUndoRoundId)?.name ?? ""}" geht zurück zur vorherigen Runde – mit dem Status, den Zeiten und dem Team von vorher.`}
+          confirmText="Rückgängig machen"
+          onConfirm={() => undoRound(confirmUndoRoundId)}
+          onCancel={() => setConfirmUndoRoundId(null)}
+        />
       )}
 
       {confirmRound && (

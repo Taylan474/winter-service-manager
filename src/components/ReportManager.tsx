@@ -9,7 +9,7 @@ import type { Report, ReportData, InvoiceTemplate, Customer } from '../types/bil
 import { toLocalDateString } from "../lib/date-utils";
 
 type ReportManagerProps = {
-  role: 'admin' | 'mitarbeiter' | 'gast' | null;
+  role: 'admin' | 'mitarbeiter' | null;
   userId: string;
 };
 

@@ -219,7 +219,7 @@ describe('App - Loading State Tests', () => {
   })
 
   describe('fetchUserRole Timeout (>5s)', () => {
-    it('should fallback to gast (least privilege) when fetchUserRoleWithCache times out', async () => {
+    it('should show the no-access screen when fetchUserRoleWithCache times out and no role is known', async () => {
       vi.useFakeTimers({ shouldAdvanceTime: true })
 
       const mockUser = createMockUser()
@@ -245,16 +245,17 @@ describe('App - Loading State Tests', () => {
         await vi.advanceTimersByTimeAsync(5100)
       })
 
-      // Should show cities page with least-privilege fallback role
+      // No role known -> no access (never a guessed role)
       await waitFor(() => {
-        expect(screen.getByTestId('cities-page')).toHaveAttribute('data-role', 'gast')
+        expect(screen.getByText('Kein Zugriff')).toBeInTheDocument()
       })
+      expect(screen.queryByTestId('cities-page')).not.toBeInTheDocument()
 
       // Loading should be gone
       expect(screen.queryByText('Lade...')).not.toBeInTheDocument()
     }, 10000)
 
-    it('should fallback to gast (least privilege) when fetchUserRoleWithCache returns null', async () => {
+    it('should show the no-access screen when fetchUserRoleWithCache returns null (no team account)', async () => {
       const mockUser = createMockUser()
       const mockSession = createMockSession(mockUser)
 
@@ -271,10 +272,11 @@ describe('App - Loading State Tests', () => {
       // Should show loading initially
       expect(screen.getByText('Lade...')).toBeInTheDocument()
 
-      // Should show cities page
+      // Should show the no-access screen
       await waitFor(() => {
-        expect(screen.getByTestId('cities-page')).toHaveAttribute('data-role', 'gast')
+        expect(screen.getByText('Kein Zugriff')).toBeInTheDocument()
       })
+      expect(screen.queryByTestId('cities-page')).not.toBeInTheDocument()
 
       expect(screen.queryByText('Lade...')).not.toBeInTheDocument()
     })
@@ -324,7 +326,7 @@ describe('App - Loading State Tests', () => {
   })
 
   describe('Database Error on Role Fetch', () => {
-    it('should fallback to gast and show content when fetchUserRoleWithCache throws', async () => {
+    it('should show the no-access screen when fetchUserRoleWithCache throws and no role is known', async () => {
       const mockUser = createMockUser()
       const mockSession = createMockSession(mockUser)
 
@@ -341,9 +343,9 @@ describe('App - Loading State Tests', () => {
       // Should show loading initially
       expect(screen.getByText('Lade...')).toBeInTheDocument()
 
-      // Should still show cities page (fallback to gast - never a higher role than known)
+      // No role known -> no access screen (never a guessed role)
       await waitFor(() => {
-        expect(screen.getByTestId('cities-page')).toHaveAttribute('data-role', 'gast')
+        expect(screen.getByText('Kein Zugriff')).toBeInTheDocument()
       })
 
       expect(screen.queryByText('Lade...')).not.toBeInTheDocument()
@@ -479,37 +481,6 @@ describe('App - Loading State Tests', () => {
       // Should still show cities page
       expect(screen.getByTestId('cities-page')).toBeInTheDocument()
     })
-
-    it('should ignore SIGNED_IN during user creation (localStorage flag)', async () => {
-      const mockUser = createMockUser()
-
-      vi.mocked(supabase.auth.getSession).mockResolvedValue({
-        data: { session: null },
-        error: null,
-      })
-
-      renderApp()
-
-      await waitFor(() => {
-        expect(screen.getByTestId('login-page')).toBeInTheDocument()
-      })
-
-      // Set localStorage flag indicating user creation
-      sessionStorage.setItem('winterdienst_new_user_data', JSON.stringify({ name: 'New User' }))
-
-      // Simulate SIGNED_IN event during user creation
-      await act(async () => {
-        if (authStateChangeCallback) {
-          authStateChangeCallback('SIGNED_IN', createMockSession(mockUser))
-        }
-      })
-
-      // Should still show login page (event ignored)
-      expect(screen.getByTestId('login-page')).toBeInTheDocument()
-
-      // Clean up
-      sessionStorage.removeItem('winterdienst_new_user_data')
-    })
   })
 
   describe('Logout', () => {
@@ -628,9 +599,9 @@ describe('App - Loading State Tests', () => {
         await vi.advanceTimersByTimeAsync(5100)
       })
 
-      // Should show cities page
+      // Loading ends; without a known role the no-access screen is shown
       await waitFor(() => {
-        expect(screen.getByTestId('cities-page')).toBeInTheDocument()
+        expect(screen.getByText('Kein Zugriff')).toBeInTheDocument()
       })
 
       // Loading should be gone - total time ~8s which is under 10s limit

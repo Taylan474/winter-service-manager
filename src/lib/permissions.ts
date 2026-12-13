@@ -50,7 +50,7 @@ export type Permission =
   | 'archive:restore';
 
 // User roles
-export type UserRole = 'admin' | 'mitarbeiter' | 'gast';
+export type UserRole = 'admin' | 'mitarbeiter';
 
 // Default permissions for each role
 export const DEFAULT_ROLE_PERMISSIONS: Record<UserRole, Permission[]> = {
@@ -81,13 +81,6 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<UserRole, Permission[]> = {
     'worklogs:view_own', 'worklogs:create', 'worklogs:edit_own', 'worklogs:delete_own',
     // Can view reports
     'reports:view', 'reports:generate',
-  ],
-  gast: [
-    // View only - very limited
-    'cities:view',
-    'areas:view',
-    'streets:view',
-    'status:view',
   ],
 };
 

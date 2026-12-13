@@ -21,7 +21,6 @@ export default function TeamPickerModal({ date, currentUserId, onClose, onSaved 
     supabase
       .from("users")
       .select("id, name")
-      .neq("role", "gast")
       .order("name")
       .then(({ data }) => {
         setUsers(data ?? []);
@@ -87,7 +86,7 @@ export default function TeamPickerModal({ date, currentUserId, onClose, onSaved 
             )}
           </div>
           <div className="summary-info">
-            <p>Beim Abhaken wird dieses Team für heute automatisch eingetragen.</p>
+            <p>Bei „Erledigt (ohne Zeit)“ wird dieses Team für heute automatisch eingetragen.</p>
           </div>
         </div>
 
