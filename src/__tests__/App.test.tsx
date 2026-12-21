@@ -219,7 +219,7 @@ describe('App - Loading State Tests', () => {
   })
 
   describe('fetchUserRole Timeout (>5s)', () => {
-    it('should show the no-access screen when fetchUserRoleWithCache times out and no role is known', async () => {
+    it('should show "Keine Verbindung" (not "Kein Zugriff") when the role fetch times out and no role is known', async () => {
       vi.useFakeTimers({ shouldAdvanceTime: true })
 
       const mockUser = createMockUser()
@@ -240,15 +240,16 @@ describe('App - Loading State Tests', () => {
       // Should show loading initially
       expect(screen.getByText('Lade...')).toBeInTheDocument()
 
-      // Advance time past the 5s role fetch timeout
+      // Advance time past the 8s role fetch timeout
       await act(async () => {
-        await vi.advanceTimersByTimeAsync(5100)
+        await vi.advanceTimersByTimeAsync(8100)
       })
 
-      // No role known -> no access (never a guessed role)
+      // Connection problem -> never a guessed role, and NOT "Kein Zugriff"
       await waitFor(() => {
-        expect(screen.getByText('Kein Zugriff')).toBeInTheDocument()
+        expect(screen.getByText('Keine Verbindung')).toBeInTheDocument()
       })
+      expect(screen.queryByText('Kein Zugriff')).not.toBeInTheDocument()
       expect(screen.queryByTestId('cities-page')).not.toBeInTheDocument()
 
       // Loading should be gone
@@ -272,10 +273,11 @@ describe('App - Loading State Tests', () => {
       // Should show loading initially
       expect(screen.getByText('Lade...')).toBeInTheDocument()
 
-      // Should show the no-access screen
+      // Asked twice, still no team account -> no-access screen
       await waitFor(() => {
         expect(screen.getByText('Kein Zugriff')).toBeInTheDocument()
-      })
+      }, { timeout: 3000 })
+      expect(dataCache.fetchUserRoleWithCache).toHaveBeenCalledTimes(2)
       expect(screen.queryByTestId('cities-page')).not.toBeInTheDocument()
 
       expect(screen.queryByText('Lade...')).not.toBeInTheDocument()
@@ -321,12 +323,12 @@ describe('App - Loading State Tests', () => {
         expect(screen.getByTestId('cities-page')).toBeInTheDocument()
       })
 
-      expect(dataCache.fetchUserRoleWithCache).toHaveBeenCalledWith('user-123')
+      expect(vi.mocked(dataCache.fetchUserRoleWithCache).mock.calls[0][0]).toBe('user-123')
     })
   })
 
   describe('Database Error on Role Fetch', () => {
-    it('should show the no-access screen when fetchUserRoleWithCache throws and no role is known', async () => {
+    it('should show "Keine Verbindung" (not "Kein Zugriff") when the role fetch throws and no role is known', async () => {
       const mockUser = createMockUser()
       const mockSession = createMockSession(mockUser)
 
@@ -343,9 +345,9 @@ describe('App - Loading State Tests', () => {
       // Should show loading initially
       expect(screen.getByText('Lade...')).toBeInTheDocument()
 
-      // No role known -> no access screen (never a guessed role)
+      // Connection problem -> "Keine Verbindung", never a guessed role
       await waitFor(() => {
-        expect(screen.getByText('Kein Zugriff')).toBeInTheDocument()
+        expect(screen.getByText('Keine Verbindung')).toBeInTheDocument()
       })
 
       expect(screen.queryByText('Lade...')).not.toBeInTheDocument()
@@ -407,6 +409,58 @@ describe('App - Loading State Tests', () => {
 
       // Loading should be gone
       expect(screen.queryByText('Lade...')).not.toBeInTheDocument()
+    })
+
+    it('does not query the database INSIDE the auth callback (Supabase auth lock -> deadlock)', async () => {
+      vi.mocked(supabase.auth.getSession).mockResolvedValue({ data: { session: null }, error: null })
+      vi.mocked(dataCache.fetchUserRoleWithCache).mockResolvedValue({ role: 'mitarbeiter', name: 'X' })
+
+      renderApp()
+      await waitFor(() => expect(screen.getByTestId('login-page')).toBeInTheDocument())
+
+      // Call the callback synchronously: no DB call may happen while it runs
+      act(() => {
+        authStateChangeCallback?.('SIGNED_IN', createMockSession(createMockUser()))
+      })
+      expect(dataCache.fetchUserRoleWithCache).not.toHaveBeenCalled()
+
+      // ...but right after it has returned
+      await waitFor(() => expect(screen.getByTestId('cities-page')).toHaveAttribute('data-role', 'mitarbeiter'))
+      expect(dataCache.fetchUserRoleWithCache).toHaveBeenCalledTimes(1)
+    })
+
+    it('keeps the app open on token refresh / app back in foreground (no reload, no "Kein Zugriff")', async () => {
+      const mockUser = createMockUser()
+      vi.mocked(supabase.auth.getSession).mockResolvedValue({ data: { session: createMockSession(mockUser) }, error: null })
+      vi.mocked(dataCache.fetchUserRoleWithCache).mockResolvedValue({ role: 'admin', name: 'Admin' })
+
+      renderApp()
+      await waitFor(() => expect(screen.getByTestId('cities-page')).toHaveAttribute('data-role', 'admin'))
+      const calls = vi.mocked(dataCache.fetchUserRoleWithCache).mock.calls.length
+
+      // Role fetch would now fail - must not matter, role is already known
+      vi.mocked(dataCache.fetchUserRoleWithCache).mockRejectedValue(new Error('offline'))
+      await act(async () => {
+        authStateChangeCallback?.('TOKEN_REFRESHED', createMockSession(mockUser))
+        authStateChangeCallback?.('SIGNED_IN', createMockSession(mockUser))
+        await new Promise((r) => setTimeout(r, 20))
+      })
+
+      expect(vi.mocked(dataCache.fetchUserRoleWithCache).mock.calls.length).toBe(calls)
+      expect(screen.getByTestId('cities-page')).toHaveAttribute('data-role', 'admin')
+      expect(screen.queryByText('Kein Zugriff')).not.toBeInTheDocument()
+    })
+
+    it('recovers by itself when the connection comes back', async () => {
+      vi.mocked(supabase.auth.getSession).mockResolvedValue({ data: { session: createMockSession() }, error: null })
+      vi.mocked(dataCache.fetchUserRoleWithCache)
+        .mockRejectedValueOnce(new Error('offline'))
+        .mockResolvedValue({ role: 'mitarbeiter', name: 'X' })
+
+      renderApp()
+      await waitFor(() => expect(screen.getByText('Keine Verbindung')).toBeInTheDocument())
+      // Automatic retry after 2s
+      await waitFor(() => expect(screen.getByTestId('cities-page')).toBeInTheDocument(), { timeout: 4000 })
     })
 
     it('should reset state and show login on SIGNED_OUT', async () => {
@@ -594,14 +648,14 @@ describe('App - Loading State Tests', () => {
         await vi.advanceTimersByTimeAsync(3000)
       })
 
-      // Now advance more for role timeout (5s from when fetchUserRole is called)
+      // Now advance more for role timeout (8s from when the role is requested)
       await act(async () => {
-        await vi.advanceTimersByTimeAsync(5100)
+        await vi.advanceTimersByTimeAsync(8100)
       })
 
-      // Loading ends; without a known role the no-access screen is shown
+      // Loading ends; without a known role the "no connection" screen is shown
       await waitFor(() => {
-        expect(screen.getByText('Kein Zugriff')).toBeInTheDocument()
+        expect(screen.getByText('Keine Verbindung')).toBeInTheDocument()
       })
 
       // Loading should be gone - total time ~8s which is under 10s limit

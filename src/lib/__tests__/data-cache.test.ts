@@ -207,7 +207,7 @@ describe('data-cache', () => {
       vi.mocked(supabase.from).mockReturnValue({
         select: vi.fn().mockReturnValue({
           eq: vi.fn().mockReturnValue({
-            single: vi.fn().mockResolvedValue({
+            maybeSingle: vi.fn().mockResolvedValue({
               data: mockData,
               error: null,
             }),
@@ -230,19 +230,18 @@ describe('data-cache', () => {
       vi.mocked(supabase.from).mockReturnValue({
         select: vi.fn().mockReturnValue({
           eq: vi.fn().mockReturnValue({
-            single: vi.fn().mockReturnValue(new Promise(() => {})),
+            maybeSingle: vi.fn().mockReturnValue(new Promise(() => {})),
           }),
         }),
       } as unknown as ReturnType<typeof supabase.from>)
 
       const resultPromise = fetchUserRoleWithCache('user-123')
+      // Timeout = connection problem -> throws (NOT null, which means "no team account")
+      const assertion = expect(resultPromise).rejects.toThrow('Timeout')
       
       // Advance past timeout (3000ms) and retry delay (200ms) for all retries
       await vi.advanceTimersByTimeAsync(3000 + 200 + 3000)
-      
-      const result = await resultPromise
-
-      expect(result).toBeNull()
+      await assertion
     })
 
     it('should retry on failure', async () => {
@@ -256,7 +255,7 @@ describe('data-cache', () => {
       vi.mocked(supabase.from).mockReturnValue({
         select: vi.fn().mockReturnValue({
           eq: vi.fn().mockReturnValue({
-            single: mockSingle,
+            maybeSingle: mockSingle,
           }),
         }),
       } as unknown as ReturnType<typeof supabase.from>)
@@ -279,17 +278,16 @@ describe('data-cache', () => {
       vi.mocked(supabase.from).mockReturnValue({
         select: vi.fn().mockReturnValue({
           eq: vi.fn().mockReturnValue({
-            single: mockSingle,
+            maybeSingle: mockSingle,
           }),
         }),
       } as unknown as ReturnType<typeof supabase.from>)
 
       const resultPromise = fetchUserRoleWithCache('user-123')
+      const assertion = expect(resultPromise).rejects.toThrow('Persistent error')
       
       await vi.runAllTimersAsync()
-      const result = await resultPromise
-
-      expect(result).toBeNull()
+      await assertion
       expect(mockSingle).toHaveBeenCalledTimes(2) // 2 retries configured
     })
   })
@@ -310,7 +308,7 @@ describe('data-cache', () => {
       vi.mocked(supabase.from).mockReturnValue({
         select: vi.fn().mockReturnValue({
           eq: vi.fn().mockReturnValue({
-            single: vi.fn().mockResolvedValue({
+            maybeSingle: vi.fn().mockResolvedValue({
               data: mockData,
               error: null,
             }),
@@ -329,7 +327,7 @@ describe('data-cache', () => {
       vi.mocked(supabase.from).mockReturnValue({
         select: vi.fn().mockReturnValue({
           eq: vi.fn().mockReturnValue({
-            single: vi.fn().mockResolvedValue({
+            maybeSingle: vi.fn().mockResolvedValue({
               data: mockData,
               error: null,
             }),
@@ -357,7 +355,7 @@ describe('data-cache', () => {
       vi.mocked(supabase.from).mockReturnValue({
         select: vi.fn().mockReturnValue({
           eq: vi.fn().mockReturnValue({
-            single: vi.fn().mockResolvedValue({
+            maybeSingle: vi.fn().mockResolvedValue({
               data: newData,
               error: null,
             }),
@@ -371,11 +369,11 @@ describe('data-cache', () => {
       expect(supabase.from).toHaveBeenCalled()
     })
 
-    it('should return null on database error', async () => {
+    it('should throw on database error (connection problem, not "no access")', async () => {
       vi.mocked(supabase.from).mockReturnValue({
         select: vi.fn().mockReturnValue({
           eq: vi.fn().mockReturnValue({
-            single: vi.fn().mockResolvedValue({
+            maybeSingle: vi.fn().mockResolvedValue({
               data: null,
               error: { message: 'Database error' },
             }),
@@ -383,9 +381,19 @@ describe('data-cache', () => {
         }),
       } as unknown as ReturnType<typeof supabase.from>)
 
-      const result = await fetchUserRoleWithCache('user-error')
+      await expect(fetchUserRoleWithCache('user-error')).rejects.toBeTruthy()
+    })
 
-      expect(result).toBeNull()
+    it('should return null when the user does not exist (no team account)', async () => {
+      vi.mocked(supabase.from).mockReturnValue({
+        select: vi.fn().mockReturnValue({
+          eq: vi.fn().mockReturnValue({
+            maybeSingle: vi.fn().mockResolvedValue({ data: null, error: null }),
+          }),
+        }),
+      } as unknown as ReturnType<typeof supabase.from>)
+
+      expect(await fetchUserRoleWithCache('nobody')).toBeNull()
     })
 
     it('should cache user role for 5 minutes (300000ms)', async () => {
@@ -395,7 +403,7 @@ describe('data-cache', () => {
       vi.mocked(supabase.from).mockReturnValue({
         select: vi.fn().mockReturnValue({
           eq: vi.fn().mockReturnValue({
-            single: vi.fn().mockResolvedValue({
+            maybeSingle: vi.fn().mockResolvedValue({
               data: mockData,
               error: null,
             }),
@@ -419,7 +427,7 @@ describe('data-cache', () => {
       vi.mocked(supabase.from).mockReturnValue({
         select: vi.fn().mockReturnValue({
           eq: vi.fn().mockReturnValue({
-            single: vi.fn().mockResolvedValue({
+            maybeSingle: vi.fn().mockResolvedValue({
               data: mockData,
               error: null,
             }),

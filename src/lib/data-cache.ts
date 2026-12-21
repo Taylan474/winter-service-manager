@@ -121,6 +121,8 @@ export async function fetchCitiesWithCache(forceRefresh = false): Promise<any[]>
  * Fetch user role with caching - includes timeout and retry logic
  */
 export async function fetchUserRoleWithCache(userId: string, forceRefresh = false): Promise<{ role: string; name: string } | null> {
+  // Returns null ONLY when the database answered "no such user" (no team account).
+  // Network errors / timeouts THROW, so the caller can tell "no access" from "no connection".
   const cacheKey = CACHE_KEYS.USER_ROLE(userId);
   
   if (!forceRefresh) {
@@ -128,28 +130,22 @@ export async function fetchUserRoleWithCache(userId: string, forceRefresh = fals
     if (cached) return cached;
   }
   
-  try {
-    const result = await fetchWithTimeout(async () => {
-      const { data, error } = await supabase
-        .from('users')
-        .select('role, name')
-        .eq('id', userId)
-        .single();
-      
-      if (error) throw error;
-      return data;
-    }, 3000, 2); // 3s timeout, 2 retries
+  const result = await fetchWithTimeout(async () => {
+    const { data, error } = await supabase
+      .from('users')
+      .select('role, name')
+      .eq('id', userId)
+      .maybeSingle();
     
-    if (result) {
-      // Cache for 5 minutes (role changes are rare)
-      dataCache.set(cacheKey, result, 300000);
-      return result;
-    }
-  } catch (error) {
-    console.error('Error fetching user role after retries:', error);
-  }
+    if (error) throw error;
+    return data;
+  }, 3000, 2); // 3s timeout, 2 retries
   
-  return null;
+  if (result) {
+    // Cache for 5 minutes (role changes are rare)
+    dataCache.set(cacheKey, result, 300000);
+  }
+  return result ?? null;
 }
 
 /**
