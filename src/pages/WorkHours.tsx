@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo, useCallback, type JSX } from "react";
 import { useNavigate } from "react-router-dom";
 import { supabase } from "../lib/supabase";
-import { COMPANY_CONFIG, FEATURE_FLAGS } from "../lib/company-config";
+import { FEATURE_FLAGS } from "../lib/company-config";
 import ConfirmModal from "../components/ConfirmModal";
 import AlertModal from "../components/AlertModal";
 import TouchTimePicker from "../components/TouchTimePicker";
@@ -9,7 +9,10 @@ import TouchCalendar from "../components/TouchCalendar";
 import DateInput from "../components/DateInput";
 import ActivityPicker, { ActivityBadges } from "../components/ActivityPicker";
 import SplitHoursForm from "../components/SplitHoursForm";
-import { formatActivities, loadLastActivities, saveLastActivities, type Activity } from "../lib/activities";
+import { loadLastActivities, saveLastActivities, type Activity } from "../lib/activities";
+import PdfExportModal from "../components/PdfExportModal";
+import { buildHoursPdf, hoursPdfFilename, type HoursPdfOptions } from "../lib/hours-pdf";
+import { canSharePdf, deliverPdf, type PdfDeliveryMode } from "../lib/pdf-share";
 import "../styles/workhours.css";
 import { toLocalDateString } from "../lib/date-utils";
 
@@ -26,6 +29,7 @@ interface WorkLog {
     name: string;
     isBG?: boolean;
     city?: { name: string };
+    area?: { name: string } | null;
   };
 }
 
@@ -100,6 +104,7 @@ export default function WorkHours({ userId, userName, role }: WorkHoursProps) {
   const [showEditModal, setShowEditModal] = useState(false);
   const [showDatePicker, setShowDatePicker] = useState(false);
   const [showMobileStats, setShowMobileStats] = useState(false);
+  const [showPdfExport, setShowPdfExport] = useState(false);
   const [alertModal, setAlertModal] = useState<{ show: boolean; title: string; message: string; type?: "error" | "warning" | "success" | "info" }>({ 
     show: false, 
     title: "", 
@@ -322,7 +327,7 @@ export default function WorkHours({ userId, userName, role }: WorkHoursProps) {
     try {
       let query = supabase
         .from("work_logs")
-        .select(`*, street:streets(name, isBG, city:cities(name))`)
+        .select(`*, street:streets(name, isBG, city:cities(name), area:areas(name))`)
         .eq("user_id", targetUserId);
 
       if (viewMode === "day") {
@@ -837,283 +842,53 @@ export default function WorkHours({ userId, userName, role }: WorkHoursProps) {
     }
   };
 
-  const exportToPDF = () => {
-    const printWindow = window.open("", "_blank");
-    if (!printWindow) return;
+  const pdfEmployeeName = (role === "admin" && selectedEmployeeId)
+    ? employees.find(e => e.id === selectedEmployeeId)?.name || "Mitarbeiter"
+    : userName || "Mitarbeiter";
 
-    // Use selected employee's name when admin is viewing their logs
-    const displayName = (role === "admin" && selectedEmployeeId)
-      ? employees.find(e => e.id === selectedEmployeeId)?.name || "Mitarbeiter"
-      : userName || "Mitarbeiter";
-
-    let dateString = "";
+  const getPdfPeriod = (): { label: string; key: string } => {
     if (viewMode === "day") {
-      dateString = selectedDate.toLocaleDateString("de-DE", {
-        day: "2-digit",
-        month: "2-digit",
-        year: "numeric"
-      });
-    } else if (viewMode === "week") {
-      const { monday, sunday } = getWeekBounds(selectedDate);
-      const mondayStr = monday.toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit", year: "numeric" });
-      const sundayStr = sunday.toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit", year: "numeric" });
-      const weekNum = getWeekNumber(selectedDate);
-      dateString = `KW ${weekNum} (${mondayStr} - ${sundayStr})`;
-    } else {
-      dateString = selectedDate.toLocaleDateString("de-DE", { month: "long", year: "numeric" });
+      return {
+        label: selectedDate.toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit", year: "numeric" }),
+        key: toLocalDateString(selectedDate),
+      };
     }
+    if (viewMode === "week") {
+      const { monday, sunday } = getWeekBounds(selectedDate);
+      const fmt = (d: Date) => d.toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit", year: "numeric" });
+      const weekNum = getWeekNumber(selectedDate);
+      return { label: `KW ${weekNum} (${fmt(monday)} - ${fmt(sunday)})`, key: `KW${weekNum}_${monday.getFullYear()}` };
+    }
+    return {
+      label: selectedDate.toLocaleDateString("de-DE", { month: "long", year: "numeric" }),
+      key: `${selectedDate.getFullYear()}-${String(selectedDate.getMonth() + 1).padStart(2, "0")}`,
+    };
+  };
 
-    const html = `
-      <!DOCTYPE html>
-      <html>
-      <head>
-        <title>Arbeitsstunden - ${displayName}</title>
-        <style>
-          * { margin: 0; padding: 0; box-sizing: border-box; }
-          body { 
-            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; 
-            padding: 40px; 
-            color: #1a1a1a;
-            background: #fff;
-            line-height: 1.5;
-          }
-          .header {
-            margin-bottom: 30px;
-            padding-bottom: 20px;
-            border-bottom: 3px solid #646cff;
-          }
-          .header-top {
-            display: flex;
-            justify-content: space-between;
-            align-items: flex-start;
-            margin-bottom: 16px;
-          }
-          .logo-section h1 { 
-            font-size: 28px;
-            font-weight: 700;
-            color: #646cff; 
-            margin-bottom: 4px;
-            letter-spacing: -0.5px;
-          }
-          .logo-section .subtitle { 
-            color: #666; 
-            font-size: 14px;
-            font-weight: 500;
-          }
-          .header-info {
-            display: flex;
-            gap: 40px;
-            margin-top: 12px;
-          }
-          .info-item {
-            display: flex;
-            flex-direction: column;
-          }
-          .info-label {
-            font-size: 11px;
-            text-transform: uppercase;
-            letter-spacing: 0.5px;
-            color: #888;
-            margin-bottom: 2px;
-          }
-          .info-value {
-            font-size: 18px;
-            font-weight: 700;
-            color: #1a1a1a;
-          }
-          .info-value.primary {
-            color: #646cff;
-          }
-          .total-box {
-            background: linear-gradient(135deg, #646cff 0%, #535bf2 100%);
-            color: #fff;
-            padding: 16px 24px;
-            border-radius: 12px;
-            text-align: center;
-          }
-          .total-box .info-label {
-            color: rgba(255,255,255,0.8);
-          }
-          .total-box .info-value {
-            color: #fff;
-            font-size: 24px;
-          }
-          .section-title {
-            font-size: 16px;
-            font-weight: 600;
-            color: #1a1a1a;
-            margin-bottom: 12px;
-            padding-bottom: 8px;
-            border-bottom: 1px solid #eee;
-          }
-          table { 
-            width: 100%; 
-            border-collapse: collapse; 
-            margin-top: 8px;
-            font-size: 12px;
-          }
-          th { 
-            background: #646cff; 
-            color: white;
-            padding: 12px 10px;
-            text-align: left;
-            font-weight: 600;
-            font-size: 11px;
-            text-transform: uppercase;
-            letter-spacing: 0.3px;
-          }
-          th:first-child { border-radius: 8px 0 0 0; }
-          th:last-child { border-radius: 0 8px 0 0; }
-          td { 
-            padding: 10px; 
-            border-bottom: 1px solid #eee;
-            color: #333;
-          }
-          tr:nth-child(even) { background-color: #fafbff; }
-          tr:hover { background-color: #f0f1ff; }
-          .duration-cell {
-            background: #e8f5e9;
-            color: #2e7d32;
-            font-weight: 600;
-            border-radius: 4px;
-            padding: 4px 8px;
-            display: inline-block;
-          }
-          .footer { 
-            margin-top: 40px; 
-            padding-top: 20px;
-            border-top: 1px solid #eee;
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            color: #999; 
-            font-size: 11px;
-          }
-          .footer-left { }
-          .footer-right { text-align: right; }
-          .day-section {
-            margin-bottom: 24px;
-            page-break-inside: avoid;
-          }
-          .day-header {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            background: linear-gradient(135deg, #f8f9ff 0%, #f0f1ff 100%);
-            padding: 12px 16px;
-            border-radius: 8px;
-            margin-bottom: 8px;
-            border-left: 4px solid #646cff;
-          }
-          .day-date {
-            font-size: 14px;
-            font-weight: 700;
-            color: #1a1a1a;
-          }
-          .day-stats {
-            font-size: 13px;
-            font-weight: 600;
-            color: #646cff;
-          }
-          @media print {
-            body { padding: 20px; }
-            tr { break-inside: avoid; }
-            .day-section { break-inside: avoid; }
-          }
-        </style>
-      </head>
-      <body>
-        <div class="header">
-          <div class="header-top">
-            <div class="logo-section">
-              <h1>Arbeitsstunden${bgFilter !== "all" ? ` (${bgFilter === "bg" ? "Nur BG" : "Nur Privat"})` : ""}</h1>
-              <p class="subtitle">${COMPANY_CONFIG.name} - ${COMPANY_CONFIG.serviceName}</p>
-            </div>
-            <div class="total-box">
-              <span class="info-label">Gesamtzeit</span>
-              <span class="info-value">${filteredStats.totalTime}</span>
-            </div>
-          </div>
-          <div class="header-info">
-            <div class="info-item">
-              <span class="info-label">Mitarbeiter</span>
-              <span class="info-value">${displayName}</span>
-            </div>
-            <div class="info-item">
-              <span class="info-label">Zeitraum</span>
-              <span class="info-value">${dateString}</span>
-            </div>
-            <div class="info-item">
-              <span class="info-label">Arbeitstage</span>
-              <span class="info-value">${filteredStats.daysWorked}</span>
-            </div>
-          </div>
-        </div>
-
-        <div class="section-title">Detaillierte Übersicht</div>
-        
-        ${groupedLogs.map((group) => {
-          const groupHours = Math.floor(group.totalMinutes / 60);
-          const groupMins = group.totalMinutes % 60;
-          
-          return `
-            <div class="day-section">
-              <div class="day-header">
-                <span class="day-date">${group.formattedDate}</span>
-                <span class="day-stats">${group.logs.length} ${group.logs.length === 1 ? 'Eintrag' : 'Einträge'} • ${groupHours}h ${groupMins}min</span>
-              </div>
-              <table>
-                <thead>
-                  <tr>
-                    <th>Stadt</th>
-                    <th>Straße</th>
-                    <th>Von</th>
-                    <th>Bis</th>
-                    <th>Dauer</th>
-                    <th>Tätigkeit</th>
-                    <th>Notizen</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  ${group.logs.map((log) => {
-                    const diffMinutes = calculateDurationMinutes(log.start_time, log.end_time);
-                    const hours = Math.floor(diffMinutes / 60);
-                    const minutes = diffMinutes % 60;
-                    const bgBadge = FEATURE_FLAGS.enableBGFilter && log.street?.isBG 
-                      ? ' <span style="background:#10b981;color:#fff;padding:2px 6px;border-radius:4px;font-size:10px;font-weight:600;margin-left:6px;">BG</span>' 
-                      : '';
-                    
-                    return '<tr>' +
-                      '<td>' + (log.street?.city?.name || "-") + '</td>' +
-                      '<td>' + (log.street?.name || "-") + bgBadge + '</td>' +
-                      '<td>' + log.start_time + '</td>' +
-                      '<td>' + log.end_time + '</td>' +
-                      '<td><span class="duration-cell">' + hours + 'h ' + minutes + 'min</span></td>' +
-                      '<td>' + (formatActivities(log.activities) || "-") + '</td>' +
-                      '<td>' + (log.notes || "-") + '</td>' +
-                      '</tr>';
-                  }).join("")}
-                </tbody>
-              </table>
-            </div>
-          `;
-        }).join("")}
-        
-        <div class="footer">
-          <div class="footer-left">
-            ${COMPANY_CONFIG.footerText}
-          </div>
-          <div class="footer-right">
-            Erstellt: ${new Date().toLocaleDateString("de-DE")} um ${new Date().toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })} Uhr
-          </div>
-        </div>
-      </body>
-      </html>
-    `;
-
-    printWindow.document.write(html);
-    printWindow.document.close();
-    printWindow.print();
+  // Builds a real PDF file (works in the installed app on phones, unlike print windows).
+  // Runs synchronously up to deliverPdf so the share sheet keeps the user's tap.
+  const exportToPDF = (options: HoursPdfOptions, mode: PdfDeliveryMode) => {
+    const period = getPdfPeriod();
+    const bgSuffix = bgFilter !== "all" ? ` (${bgFilter === "bg" ? "Nur BG" : "Nur Privat"})` : "";
+    const logs = groupedLogs.flatMap(group => group.logs);
+    try {
+      const doc = buildHoursPdf(logs, {
+        title: `Arbeitsstunden${bgSuffix}`,
+        employeeName: pdfEmployeeName,
+        periodLabel: period.label,
+        markBG: FEATURE_FLAGS.enableBGFilter,
+      }, options);
+      const filename = hoursPdfFilename(pdfEmployeeName, period.key);
+      setShowPdfExport(false);
+      deliverPdf(doc, filename, `Arbeitsstunden ${pdfEmployeeName}`, mode).catch((err) => {
+        console.error("PDF Export fehlgeschlagen:", err);
+        setAlertModal({ show: true, title: "Fehler", message: "PDF konnte nicht gespeichert werden.", type: "error" });
+      });
+    } catch (err) {
+      console.error("PDF Export fehlgeschlagen:", err);
+      setShowPdfExport(false);
+      setAlertModal({ show: true, title: "Fehler", message: "PDF konnte nicht erstellt werden.", type: "error" });
+    }
   };
 
   return (
@@ -1542,7 +1317,7 @@ export default function WorkHours({ userId, userName, role }: WorkHoursProps) {
                   </button>
                 )}
                 {filteredStats.entryCount > 0 && (
-                  <button onClick={exportToPDF} className="export-btn">
+                  <button onClick={() => setShowPdfExport(true)} className="export-btn">
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                       <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
                       <polyline points="14 2 14 8 20 8" />
@@ -1899,6 +1674,18 @@ export default function WorkHours({ userId, userName, role }: WorkHoursProps) {
           onConfirm={deleteMultipleWorkLogs}
           onCancel={() => setDeleteMultipleConfirm(false)}
           danger={true}
+        />
+      )}
+
+      {showPdfExport && (
+        <PdfExportModal
+          employeeName={pdfEmployeeName}
+          periodLabel={getPdfPeriod().label}
+          entryCount={filteredStats.entryCount}
+          daysWorked={filteredStats.daysWorked}
+          canShare={canSharePdf()}
+          onExport={exportToPDF}
+          onClose={() => setShowPdfExport(false)}
         />
       )}
 

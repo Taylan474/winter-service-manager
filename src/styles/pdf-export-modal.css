@@ -1,0 +1,215 @@
+/* PDF export options (WorkHours) */
+
+.pdf-export-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.8);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 10000;
+  padding: 1rem;
+}
+
+.pdf-export-modal {
+  background: linear-gradient(135deg, #1a1a1a 0%, #242424 100%);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 20px;
+  box-shadow: 0 25px 80px rgba(0, 0, 0, 0.6);
+  width: 100%;
+  max-width: 460px;
+  max-height: 90vh;
+  max-height: 90dvh;
+  overflow-y: auto;
+  color: #fff;
+  text-align: left;
+}
+
+.pdf-export-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 1.1rem 1.25rem;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(100, 108, 255, 0.1);
+  border-radius: 20px 20px 0 0;
+}
+
+.pdf-export-header h3 {
+  margin: 0;
+  font-size: 1.15rem;
+  color: #8b91ff;
+}
+
+.pdf-export-sub {
+  margin: 0.3rem 0 0;
+  font-size: 0.8rem;
+  color: #aaa;
+  line-height: 1.4;
+}
+
+.pdf-export-close {
+  background: transparent;
+  border: none;
+  color: #888;
+  cursor: pointer;
+  min-width: 44px;
+  min-height: 44px;
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.pdf-export-close:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: #fff;
+}
+
+.pdf-export-body {
+  padding: 1rem 1.25rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.pdf-export-label {
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  color: #888;
+  margin-top: 0.25rem;
+}
+
+.pdf-level-list,
+.pdf-toggle-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.pdf-level-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+  padding: 0.75rem 0.9rem;
+  border: 1px solid #3a3a3a;
+  border-radius: 12px;
+  background: #222;
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s;
+}
+
+.pdf-level-option.selected {
+  border-color: #646cff;
+  background: rgba(100, 108, 255, 0.12);
+}
+
+.pdf-level-option input,
+.pdf-toggle input {
+  margin-top: 0.15rem;
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  accent-color: #646cff;
+}
+
+.pdf-level-text {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+
+.pdf-level-title {
+  font-weight: 600;
+  font-size: 0.95rem;
+}
+
+.pdf-level-desc {
+  font-size: 0.8rem;
+  color: #aaa;
+  line-height: 1.35;
+}
+
+.pdf-toggle {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-height: 44px;
+  font-size: 0.9rem;
+  cursor: pointer;
+}
+
+.pdf-toggle input {
+  margin-top: 0;
+}
+
+.pdf-toggle.disabled {
+  color: #666;
+  cursor: not-allowed;
+}
+
+.pdf-toggle small {
+  color: #777;
+}
+
+.pdf-export-footer {
+  display: flex;
+  gap: 0.75rem;
+  padding: 1rem 1.25rem;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.pdf-export-cancel,
+.pdf-export-submit {
+  min-height: 48px;
+  padding: 0.75rem 1rem;
+  border-radius: 12px;
+  font-size: 0.95rem;
+  cursor: pointer;
+}
+
+.pdf-export-cancel {
+  flex: 1;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  color: #aaa;
+}
+
+.pdf-export-submit {
+  flex: 1.6;
+  background: linear-gradient(135deg, #646cff, #535bf2);
+  border: none;
+  color: #fff;
+  font-weight: 600;
+}
+
+.pdf-export-download-link {
+  display: block;
+  width: 100%;
+  background: none;
+  border: none;
+  color: #8b91ff;
+  font-size: 0.85rem;
+  text-decoration: underline;
+  padding: 0 1rem 1rem;
+  min-height: 44px;
+  cursor: pointer;
+}
+
+/* Phone: bottom sheet */
+@media (max-width: 600px) {
+  .pdf-export-overlay {
+    align-items: flex-end;
+    padding: 0;
+  }
+
+  .pdf-export-modal {
+    max-width: none;
+    border-radius: 20px 20px 0 0;
+    max-height: 92vh;
+    max-height: 92dvh;
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+}

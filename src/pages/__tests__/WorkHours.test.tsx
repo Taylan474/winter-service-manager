@@ -4,6 +4,8 @@ import userEvent from '@testing-library/user-event'
 import { BrowserRouter } from 'react-router-dom'
 import WorkHours from '../WorkHours'
 import { supabase } from '../../lib/supabase'
+import { deliverPdf } from '../../lib/pdf-share'
+import { buildHoursPdf } from '../../lib/hours-pdf'
 
 // Mock supabase
 vi.mock('../../lib/supabase', () => ({
@@ -12,14 +14,15 @@ vi.mock('../../lib/supabase', () => ({
   },
 }))
 
-// Mock window.open for PDF export
-const mockPrintWindow = {
-  document: {
-    write: vi.fn(),
-    close: vi.fn(),
-  },
-  print: vi.fn(),
-}
+// PDF export: keep the real PDF builder (spied), mock the file delivery
+vi.mock('../../lib/pdf-share', () => ({
+  canSharePdf: vi.fn(() => false),
+  deliverPdf: vi.fn(() => Promise.resolve('downloaded')),
+}))
+vi.mock('../../lib/hours-pdf', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../lib/hours-pdf')>()
+  return { ...actual, buildHoursPdf: vi.fn(actual.buildHoursPdf) }
+})
 
 // Helper to create chainable mock for supabase queries
 const createChainableMock = (resolvedData: unknown = null, resolvedError: unknown = null) => {
@@ -91,7 +94,7 @@ describe('WorkHours Page', () => {
 
   beforeEach(() => {
     vi.clearAllMocks()
-    vi.spyOn(window, 'open').mockReturnValue(mockPrintWindow as unknown as Window)
+    localStorage.removeItem('workhours_pdf_options')
     vi.spyOn(window, 'alert').mockImplementation(() => {})
 
     // Setup default mocks
@@ -653,13 +656,15 @@ describe('WorkHours Page', () => {
       
       await user.click(exportButtons[0])
       
-      // Should have called window.open
-      expect(window.open).toHaveBeenCalledWith('', '_blank')
-      
-      // Should have written HTML to print window
-      expect(mockPrintWindow.document.write).toHaveBeenCalled()
-      expect(mockPrintWindow.document.close).toHaveBeenCalled()
-      expect(mockPrintWindow.print).toHaveBeenCalled()
+      // Opens the options dialog instead of a print window
+      expect(screen.getByRole('dialog', { name: 'PDF Export' })).toBeInTheDocument()
+      await user.click(screen.getByRole('button', { name: 'PDF herunterladen' }))
+
+      expect(deliverPdf).toHaveBeenCalledTimes(1)
+      const [, filename, , mode] = vi.mocked(deliverPdf).mock.calls[0]
+      expect(filename).toMatch(/^Arbeitsstunden_Max_Mustermann_.*\.pdf$/)
+      expect(mode).toBe('auto')
+      expect(screen.queryByRole('dialog', { name: 'PDF Export' })).not.toBeInTheDocument()
     })
 
     it('export includes statistics', async () => {
@@ -677,10 +682,17 @@ describe('WorkHours Page', () => {
       const exportButtons = screen.getAllByText('PDF Export')
       await user.click(exportButtons[0])
       
-      // Check that the HTML written includes the total time
-      const writeCall = mockPrintWindow.document.write.mock.calls[0][0]
-      expect(writeCall).toContain('5h 30min')
-      expect(writeCall).toContain('Max Mustermann')
+      // Pick "Nur Tage" and create
+      await user.click(screen.getByLabelText(/Nur Tage/))
+      await user.click(screen.getByRole('button', { name: 'PDF herunterladen' }))
+
+      expect(buildHoursPdf).toHaveBeenCalledTimes(1)
+      const [logs, meta, options] = vi.mocked(buildHoursPdf).mock.calls[0]
+      expect(logs).toHaveLength(3)
+      expect(meta.employeeName).toBe('Max Mustermann')
+      expect(options.level).toBe('days')
+      // Choice is remembered for next time
+      expect(JSON.parse(localStorage.getItem('workhours_pdf_options')!).level).toBe('days')
     })
 
     it('export button not shown when no entries', async () => {

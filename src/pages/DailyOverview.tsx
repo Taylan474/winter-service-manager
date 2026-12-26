@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import jsPDF from "jspdf";
+import { deliverPdf } from "../lib/pdf-share";
 import autoTable from "jspdf-autotable";
 import { supabase } from "../lib/supabase";
 import { toLocalDateString } from "../lib/date-utils";
@@ -217,7 +218,8 @@ export default function DailyOverview({ role }: Props) {
       doc.setTextColor(120);
       doc.text(`Erstellt am ${new Date().toLocaleString("de-DE")} · Seite ${i}/${pages}`, margin, doc.internal.pageSize.getHeight() - 8);
     }
-    doc.save(`Tagesuebersicht_${date}.pdf`);
+    // Share sheet on phones (works in the installed app), download elsewhere
+    void deliverPdf(doc, `Tagesuebersicht_${date}.pdf`, `Tagesübersicht ${date}`);
   };
 
   if (role !== "admin") {
