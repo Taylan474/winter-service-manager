@@ -4,6 +4,7 @@ import {
   durationMinutes,
   formatDecimalHours,
   formatDuration,
+  groupAreaRuns,
   groupByArea,
   hoursPdfFilename,
   summarizeDays,
@@ -62,13 +63,37 @@ describe('hours-pdf helpers', () => {
     expect(days[2].minutes).toBe(45)
   })
 
-  it('groupByArea per day sorts by time, summary sorts by name', () => {
+  it('groupAreaRuns keeps one day chronological and splits rounds', () => {
     const day = logs.filter(l => l.date === '2026-12-22')
-    const byTime = groupByArea(day, 'time')
-    expect(byTime.map(r => `${r.city}/${r.area}`)).toEqual(['Berlin/Nord', 'Potsdam/Süd'])
-    expect(byTime[0]).toMatchObject({ streets: 2, entries: 2, minutes: 75, start: '06:00', end: '07:15' })
+    const runs = groupAreaRuns(day)
+    expect(runs.map(r => `${r.city}/${r.area}`)).toEqual(['Berlin/Nord', 'Potsdam/Süd'])
+    expect(runs[0]).toMatchObject({ streets: 2, entries: 2, minutes: 75, start: '06:00', end: '07:15' })
 
-    const summary = groupByArea(logs, 'name')
+    // Gebiet A 08-10, Gebiet B 10-11, Gebiet A again 12-15: three rows in time order
+    const rounds: HoursPdfLog[] = [
+      { date: '2026-12-24', start_time: '12:00', end_time: '15:00', street_id: 'a2', street: street('Ahornweg', 'Berlin', 'Nord') },
+      { date: '2026-12-24', start_time: '08:00', end_time: '09:00', street_id: 'a1', street: street('Hauptstraße', 'Berlin', 'Nord') },
+      { date: '2026-12-24', start_time: '09:00', end_time: '10:00', street_id: 'a2', street: street('Ahornweg', 'Berlin', 'Nord') },
+      { date: '2026-12-24', start_time: '10:00', end_time: '11:00', street_id: 'b1', street: street('Ringweg', 'Potsdam', 'Süd') },
+    ]
+    expect(groupAreaRuns(rounds).map(r => `${r.area} ${r.start}-${r.end} ${r.minutes}`)).toEqual([
+      'Nord 08:00-10:00 120',
+      'Süd 10:00-11:00 60',
+      'Nord 12:00-15:00 180',
+    ])
+  })
+
+  it('groupAreaRuns splits the same Gebiet after a long pause only', () => {
+    const sameArea: HoursPdfLog[] = [
+      { date: '2026-12-24', start_time: '08:00', end_time: '10:00', street_id: 'a1', street: street('A', 'Berlin', 'Nord') },
+      { date: '2026-12-24', start_time: '10:20', end_time: '10:50', street_id: 'a2', street: street('B', 'Berlin', 'Nord') }, // 20 min pause: same round
+      { date: '2026-12-24', start_time: '12:00', end_time: '15:00', street_id: 'a1', street: street('A', 'Berlin', 'Nord') }, // long pause: new round
+    ]
+    expect(groupAreaRuns(sameArea).map(r => `${r.start}-${r.end}`)).toEqual(['08:00-10:50', '12:00-15:00'])
+  })
+
+  it('groupByArea sums the whole period per Gebiet, sorted by name', () => {
+    const summary = groupByArea(logs)
     expect(summary.map(r => `${r.city}/${r.area}`)).toEqual(['Berlin/Nord', 'Berlin/Ohne Gebiet', 'Potsdam/Süd'])
     // Berlin/Nord worked on 2 days, street s1 counted once
     expect(summary[0]).toMatchObject({ days: 2, streets: 2, entries: 3, minutes: 30 + 45 + 45 })

@@ -215,32 +215,62 @@ export function summarizeDays(logs: HoursPdfLog[]): DaySummary[] {
   });
 }
 
-// order "time": by first start (for one day), "name": by city + Gebiet
-export function groupByArea(logs: HoursPdfLog[], order: "time" | "name" = "name"): AreaRow[] {
-  const sorted = sortLogs(logs);
-  const groups = groupBy(sorted, (l) => {
-    const { city, area } = areaLabel(l);
-    return `${city}\u0000${area}`;
-  });
-  const rows = [...groups.values()].map((areaLogs) => {
-    const { city, area } = areaLabel(areaLogs[0]);
-    const span = timeSpan(areaLogs);
-    return {
-      city,
-      area,
-      streets: new Set(areaLogs.map(streetKey)).size,
-      entries: areaLogs.length,
-      days: new Set(areaLogs.map((l) => l.date)).size,
-      minutes: areaLogs.reduce((sum, l) => sum + durationMinutes(l.start_time, l.end_time), 0),
-      start: span.start,
-      end: span.end,
-      activities: collectActivities(areaLogs),
-      firstStart: toMinutes(areaLogs[0].start_time),
-    };
-  });
-  if (order === "time") rows.sort((a, b) => a.firstStart - b.firstStart);
-  else rows.sort((a, b) => a.city.localeCompare(b.city, "de") || a.area.localeCompare(b.area, "de"));
-  return rows.map(({ firstStart: _firstStart, ...row }) => row);
+function toAreaRow(areaLogs: HoursPdfLog[]): AreaRow {
+  const { city, area } = areaLabel(areaLogs[0]);
+  const span = timeSpan(areaLogs);
+  return {
+    city,
+    area,
+    streets: new Set(areaLogs.map(streetKey)).size,
+    entries: areaLogs.length,
+    days: new Set(areaLogs.map((l) => l.date)).size,
+    minutes: areaLogs.reduce((sum, l) => sum + durationMinutes(l.start_time, l.end_time), 0),
+    start: span.start,
+    end: span.end,
+    activities: collectActivities(areaLogs),
+  };
+}
+
+function areaKey(log: HoursPdfLog): string {
+  const { city, area } = areaLabel(log);
+  return `${city}\u0000${area}`;
+}
+
+// Totals per Stadt + Gebiet for the whole period, sorted by name
+export function groupByArea(logs: HoursPdfLog[]): AreaRow[] {
+  const groups = groupBy(sortLogs(logs), areaKey);
+  return [...groups.values()]
+    .map(toAreaRow)
+    .sort((a, b) => a.city.localeCompare(b.city, "de") || a.area.localeCompare(b.area, "de"));
+}
+
+// Pause after which work in the same Gebiet counts as a new round
+export const ROUND_GAP_MINUTES = 30;
+
+// Chronological blocks for one day: a new row starts when the Gebiet changes
+// or when there is a pause of more than `gapMinutes`. So
+// Gebiet A 08-10, Gebiet B 10-11, Gebiet A 12-15 gives three rows, not "A 08-15".
+export function groupAreaRuns(dayLogs: HoursPdfLog[], gapMinutes = ROUND_GAP_MINUTES): AreaRow[] {
+  const runs: HoursPdfLog[][] = [];
+  let current: HoursPdfLog[] = [];
+  let currentKey = "";
+  let currentEnd = -Infinity;
+
+  for (const log of sortLogs(dayLogs)) {
+    const key = areaKey(log);
+    const start = toMinutes(log.start_time);
+    const end = start + durationMinutes(log.start_time, log.end_time);
+    if (current.length > 0 && (key !== currentKey || start - currentEnd > gapMinutes)) {
+      runs.push(current);
+      current = [];
+      currentEnd = -Infinity;
+    }
+    current.push(log);
+    currentKey = key;
+    currentEnd = Math.max(currentEnd, end);
+  }
+  if (current.length > 0) runs.push(current);
+  return runs.map(toAreaRow);
 }
 
 // Safe file name: "Arbeitsstunden_Max_Mustermann_KW52_2026.pdf"
@@ -415,7 +445,7 @@ function renderDayAreas(doc: jsPDF, logs: HoursPdfLog[], opts: HoursPdfOptions, 
     y = drawDayBar(doc, `${day.weekday}, ${day.dateLabel}`, `${day.start} - ${day.end} Uhr • ${formatDuration(day.minutes)}`, y);
     const head = ["Stadt", "Gebiet", "Straßen", "Von", "Bis", "Arbeitszeit"];
     if (opts.showActivities) head.push("Tätigkeit");
-    const body: RowInput[] = groupByArea(byDate.get(day.date) ?? [], "time").map((r) => {
+    const body: RowInput[] = groupAreaRuns(byDate.get(day.date) ?? []).map((r) => {
       const row: RowInput = [r.city, r.area, String(r.streets), r.start, r.end, formatDuration(r.minutes)];
       if (opts.showActivities) row.push(formatActivities(r.activities) || "-");
       return row;
@@ -467,7 +497,7 @@ function renderDetail(doc: jsPDF, logs: HoursPdfLog[], opts: HoursPdfOptions, me
 }
 
 function renderAreaSummary(doc: jsPDF, logs: HoursPdfLog[], opts: HoursPdfOptions, y: number): number {
-  const rows = groupByArea(logs, "name");
+  const rows = groupByArea(logs);
   const total = rows.reduce((s, r) => s + r.minutes, 0);
   const head = ["Stadt", "Gebiet", "Tage", "Straßen", "Arbeitszeit", "Std. (dez.)"];
   if (opts.showActivities) head.push("Tätigkeit");
